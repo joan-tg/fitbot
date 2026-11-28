@@ -106,7 +106,10 @@ def _build_booking(payload, config, now=None, booking_id=None):
         raise ValueError("Invalid next-month booking horizon")
 
     first_next_month = _next_month_first_day(now.date())
-    last_allowed_date = first_next_month + timedelta(days=next_month_days - 1)
+    last_allowed_date = min(
+        first_next_month + timedelta(days=next_month_days - 1),
+        _next_month_first_day(first_next_month) - timedelta(days=1),
+    )
     if target_date < now.date() or target_date > last_allowed_date:
         raise ValueError(
             "Class date must be in the current calendar month or the configured "

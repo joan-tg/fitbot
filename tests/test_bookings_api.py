@@ -125,6 +125,22 @@ def test_build_booking_rejects_month_after_next():
         )
 
 
+def test_short_next_month_does_not_allow_following_month():
+    policy = config()
+    policy["booking_policy"]["horizon"]["next_month_days"] = 31
+    january = datetime(2027, 1, 10, 12, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert (
+        bookings_api._build_booking(
+            dict(VALID_PAYLOAD, date="2027-02-28"), policy, now=january
+        )["date"]
+        == "2027-02-28"
+    )
+    with pytest.raises(ValueError, match="configured days of next month"):
+        bookings_api._build_booking(
+            dict(VALID_PAYLOAD, date="2027-03-01"), policy, now=january
+        )
+
+
 def test_publish_far_future_booking_does_not_claim_or_send(monkeypatch):
     future = datetime.now(ZoneInfo("Europe/Madrid")) + timedelta(days=20)
     record = {
