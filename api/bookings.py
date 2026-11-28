@@ -27,6 +27,8 @@ IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 ALLOWED_REQUEST_FIELDS = {"person_id", "date", "time", "name"}
 CLAIMABLE_STATUSES = ("pending_schedule", "schedule_failed")
 QSTASH_MAX_DELAY = timedelta(days=7)
+# Leave time for the periodic reconciliation job and QStash network latency.
+QSTASH_PUBLISH_WINDOW = QSTASH_MAX_DELAY - timedelta(hours=1)
 SCHEDULING_RECOVERY_SECONDS = 60
 
 
@@ -107,8 +109,8 @@ def _build_booking(payload, config, now=None, booking_id=None):
     last_allowed_date = first_next_month + timedelta(days=next_month_days - 1)
     if target_date < now.date() or target_date > last_allowed_date:
         raise ValueError(
-            "Class date must be in the current calendar month or the first "
-            "three days of next month"
+            "Class date must be in the current calendar month or the configured "
+            "days of next month"
         )
 
     activities = config.get("activities", {})
@@ -140,12 +142,6 @@ def _build_booking(payload, config, now=None, booking_id=None):
     ).astimezone(local_tz)
     if opens_at <= now:
         raise ValueError("Booking opening time has already passed")
-    qstash_delay = opens_at.astimezone(timezone.utc) - now.astimezone(timezone.utc)
-    if qstash_delay > QSTASH_MAX_DELAY:
-        raise ValueError(
-            "Booking opening time must be within QStash's 7-day free-plan limit"
-        )
-
     return {
         "id": booking_id or uuid.uuid4().hex,
         "person_id": person_id,
@@ -161,6 +157,13 @@ def _build_booking(payload, config, now=None, booking_id=None):
 
 def _publish_booking(booking, redis):
     """Claim a stored booking and publish only its ID to QStash."""
+    opens_at = datetime.fromisoformat(booking["opens_at"])
+    if opens_at.tzinfo is None:
+        raise ValueError("Booking opening time must include a timezone")
+    remaining = opens_at.astimezone(timezone.utc) - datetime.now(timezone.utc)
+    if remaining > QSTASH_PUBLISH_WINDOW:
+        # This is not a publication error: the reconciler will queue it later.
+        return booking, False
     claimed = redis.update_booking_status(
         booking["id"],
         "scheduling",
@@ -173,7 +176,6 @@ def _publish_booking(booking, redis):
             raise RedisUnavailable("Booking disappeared during scheduling")
         return latest, False
 
-    opens_at = datetime.fromisoformat(booking["opens_at"])
     not_before = int(opens_at.astimezone(timezone.utc).timestamp())
     destination = os.environ["FITBOT_WEBHOOK_URL"]
     headers = {
