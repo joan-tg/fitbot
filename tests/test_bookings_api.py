@@ -94,7 +94,7 @@ def test_build_booking_accepts_exactly_seven_day_qstash_delay():
     assert opening - NOW == timedelta(days=7)
 
 
-def test_build_booking_rejects_qstash_delay_over_seven_days():
+def test_build_booking_defers_qstash_delay_over_seven_days():
     payload = {
         "person_id": "person_1",
         "date": "2026-11-18",
@@ -102,8 +102,65 @@ def test_build_booking_rejects_qstash_delay_over_seven_days():
         "name": "Strength Conditioning",
     }
 
-    with pytest.raises(ValueError, match="7-day free-plan limit"):
-        bookings_api._build_booking(payload, config(), now=NOW)
+    booking = bookings_api._build_booking(payload, config(), now=NOW)
+    assert booking["status"] == "pending_schedule"
+    assert datetime.fromisoformat(booking["opens_at"]) - NOW > timedelta(days=7)
+
+
+def test_build_booking_accepts_whole_next_month():
+    policy = config()
+    policy["booking_policy"]["horizon"]["next_month_days"] = 31
+    booking = bookings_api._build_booking(
+        dict(VALID_PAYLOAD, date="2026-12-31"), policy, now=NOW
+    )
+    assert booking["date"] == "2026-12-31"
+
+
+def test_build_booking_rejects_month_after_next():
+    policy = config()
+    policy["booking_policy"]["horizon"]["next_month_days"] = 31
+    with pytest.raises(ValueError, match="configured days of next month"):
+        bookings_api._build_booking(
+            dict(VALID_PAYLOAD, date="2027-01-01"), policy, now=NOW
+        )
+
+
+def test_short_next_month_does_not_allow_following_month():
+    policy = config()
+    policy["booking_policy"]["horizon"]["next_month_days"] = 31
+    january = datetime(2027, 1, 10, 12, 0, tzinfo=ZoneInfo("Europe/Madrid"))
+    assert (
+        bookings_api._build_booking(
+            dict(VALID_PAYLOAD, date="2027-02-28"), policy, now=january
+        )["date"]
+        == "2027-02-28"
+    )
+    with pytest.raises(ValueError, match="configured days of next month"):
+        bookings_api._build_booking(
+            dict(VALID_PAYLOAD, date="2027-03-01"), policy, now=january
+        )
+
+
+def test_publish_far_future_booking_does_not_claim_or_send(monkeypatch):
+    future = datetime.now(ZoneInfo("Europe/Madrid")) + timedelta(days=20)
+    record = {
+        "id": "f" * 32,
+        "status": "pending_schedule",
+        "opens_at": future.isoformat(),
+    }
+
+    class FakeRedis:
+        def update_booking_status(self, *args, **kwargs):
+            pytest.fail("far-future record must not be claimed")
+
+    monkeypatch.setattr(
+        bookings_api.requests,
+        "post",
+        lambda *args, **kwargs: pytest.fail("far-future QStash publish"),
+    )
+    result, published = bookings_api._publish_booking(record, FakeRedis())
+    assert published is False
+    assert result == record
 
 
 def test_build_booking_classifies_open_box_separately():

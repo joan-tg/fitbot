@@ -67,6 +67,30 @@ The endpoint checks that all four booking fields exactly match one entry in `res
 
 ## AimHarder booking synchronization
 
+### Programación anticipada del mes siguiente
+
+El panel permite preparar reservas de todo el mes actual y del mes siguiente.
+El inicio de la ventana de AimHarder sigue siendo **72 horas antes de cada clase**.
+Para conservar el plan gratuito de QStash (máximo 7 días de espera), las
+reservas lejanas se guardan en Redis con estado `pending_schedule`, sin publicar
+todavía ningún mensaje QStash. El reconciliador periódico de **Production** las
+publica cuando quedan menos de 6 días y 23 horas para su apertura, dejando una
+hora de margen respecto al límite. Los registros `scheduled` ya publicados no
+se vuelven a publicar; los `pending_schedule` siguen siendo editables y
+cancelables, y la publicación usa el mismo mecanismo de reclamación atómica
+e identificador de deduplicación que las reservas inmediatas.
+
+**Requisito operativo:** debe existir y mantenerse activa una programación
+recurrente de QStash que envíe `POST /api/reconcile` con el cuerpo
+`{"task":"reconcile"}` a la URL estable de Production, con firma válida,
+como mínimo una vez al día (preferiblemente cada hora). Esta tarea es esencial
+para que las reservas pendientes se envíen a QStash sin abrir el panel. Se puede
+comprobar con el inventario QStash del panel; su ausencia debe solucionarse
+antes de confiar en reservas de fechas lejanas. Preview sigue siendo solo lectura.
+
+Las reservas en Redis caducan a los 90 días: el horizonte actual (mes actual
+y mes siguiente) permanece dentro de ese plazo.
+
 The authenticated `GET /api/sync` endpoint runs when the dashboard session is opened (login or page reload). It checks future FitBot bookings already in a confirmed state against the corresponding AimHarder account.
 
 - It uses each member's own AimHarder credentials and reads the class list for each booked date.

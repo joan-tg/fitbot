@@ -9,7 +9,7 @@
     "opening_lead_hours": 72,
     "horizon": {
       "type": "calendar_month_plus_days",
-      "next_month_days": 3
+      "next_month_days": 31
     }
   },
   "members": {

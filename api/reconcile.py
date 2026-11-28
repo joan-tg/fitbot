@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from qstash import Receiver
 
 from api.bookings import (
+    QSTASH_PUBLISH_WINDOW,
     SCHEDULING_RECOVERY_SECONDS,
     _publish_booking,
 )
@@ -227,6 +228,21 @@ def _reconcile(redis, records, now, timezone, window_minutes, dry_run):
                 dry_run,
                 "execution_window_expired",
             )
+            continue
+
+        # Keep far-future bookings safely in Redis until QStash can accept them.
+        # One hour of headroom avoids racing the free plan's exact 7-day limit.
+        try:
+            opens_at = datetime.fromisoformat(booking["opens_at"])
+            if opens_at.tzinfo is None:
+                raise ValueError("Naive booking opening timestamp")
+        except (KeyError, TypeError, ValueError):
+            logger.warning(
+                "Skipping booking with invalid opening timestamp: %s", booking.get("id")
+            )
+            counts["errors"] += 1
+            continue
+        if opens_at - now > QSTASH_PUBLISH_WINDOW:
             continue
 
         if not _is_stale(booking, now, SCHEDULING_RECOVERY_SECONDS):

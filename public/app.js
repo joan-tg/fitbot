@@ -164,7 +164,7 @@
   }
   function renderStats() {
     const counts = state.bookings.reduce((acc,b)=>{acc[b.status]=(acc[b.status]||0)+1;return acc;},{});
-    $("stat-scheduled").textContent=counts.scheduled||counts.pending_schedule||0;
+    $("stat-scheduled").textContent=(counts.scheduled||0)+(counts.pending_schedule||0)+(counts.scheduling||0);
     $("stat-dry-run").textContent=counts.dry_run||0;
     const errors=(counts.schedule_failed||0)+(counts.booking_failed||0)+(counts.outcome_unconfirmed||0)+(counts.booking_missed||0);
     $("stat-errors").textContent=errors;

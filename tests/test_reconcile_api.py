@@ -143,6 +143,37 @@ def test_schedule_failed_is_republished_only_after_recovery_delay(monkeypatch):
     assert calls == [record["id"]]
 
 
+def test_far_future_pending_booking_waits_without_being_published(monkeypatch):
+    record = booking("pending_schedule", opens_at=NOW + timedelta(days=20))
+    redis = FakeRedis([record])
+    monkeypatch.setattr(
+        reconcile_api,
+        "_publish_booking",
+        lambda *args: pytest.fail("must wait for QStash publication window"),
+    )
+
+    counts = reconcile_api._reconcile(redis, [record], NOW, TZ, 30, False)
+
+    assert counts["republished"] == 0
+    assert counts["errors"] == 0
+    assert redis.records[record["id"]]["status"] == "pending_schedule"
+
+
+def test_pending_booking_is_published_when_window_opens(monkeypatch):
+    record = booking("pending_schedule", opens_at=NOW + timedelta(days=6))
+    redis = FakeRedis([record])
+    sent = []
+
+    def fake_publish(item, store):
+        sent.append(item["id"])
+        return dict(item, status="scheduled"), True
+
+    monkeypatch.setattr(reconcile_api, "_publish_booking", fake_publish)
+    counts = reconcile_api._reconcile(redis, [record], NOW, TZ, 30, False)
+    assert counts["republished"] == 1
+    assert sent == [record["id"]]
+
+
 class FakeHandler:
     def __init__(self, token="admin-token", payload=None):
         import io
