@@ -75,4 +75,9 @@ assert.ok(css.includes('.stat-card[data-stat="simulated"]'),"Simulation stat sho
 assert.ok(css.includes('.stat-card[data-stat="incidents"][data-empty="true"]'),"Zero incidents should be hidden");
 assert.ok(css.includes(' .detail-toggle-label,') && css.includes('.logout-label{display:none}'),"Compact details icon not configured");
 assert.ok(css.includes('.logout-label{display:none}'),"Compact logout icon not configured");
+assert.ok(html.includes('id="health-strip"'),"Health strip missing from dashboard");
+assert.ok(html.includes('id="health-next"'),"Next automated booking missing from health strip");
+assert.ok(js.includes('state.monitor=bookingData.monitor||null'),"Health data not loaded from bookings API");
+assert.ok(js.includes('renderHealth(); renderQuotaWarnings()'),"Health is not rendered after refreshing");
+assert.ok(css.includes('.health-strip[data-state="delayed"]'),"Delayed health warning is not styled");
 console.log("Simple view: environment, DRY_RUN, permissions and compact layout checks passed");
