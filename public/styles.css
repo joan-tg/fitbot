@@ -105,6 +105,7 @@
 .welcome-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .view-toggle{padding:12px 15px;white-space:nowrap}
 #dashboard[data-view="simple"] .stats-grid,
+#dashboard[data-view="simple"] .incident-panel,
 #dashboard[data-view="simple"] .activity-panel,
 #dashboard[data-view="simple"] .agenda-switch,
 #dashboard[data-view="simple"] #history-panel,
@@ -207,3 +208,23 @@
   .shell:has(#dashboard[data-view="detailed"]:not([hidden])) .detail-toggle-label,
   .shell:has(#dashboard[data-view="detailed"]:not([hidden])) .logout-label{display:none}
 }
+
+/* Incident history is read-only and visible only in the detailed dashboard. */
+.incident-panel{padding:20px 23px;margin-top:16px}
+.incident-heading{margin-bottom:7px}
+.incident-controls{display:flex;align-items:center;gap:9px}
+.incident-controls select{background:#0d1726;border:1px solid #304158;border-radius:8px;color:var(--text);padding:6px 8px;font:inherit;font-size:11px}
+.incident-intro{margin:0 0 12px}
+.incident-list{display:grid;gap:7px}
+.incident-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:rgba(10,20,34,.45)}
+.incident-symbol{display:grid;place-items:center;flex:0 0 26px;width:26px;height:26px;border-radius:8px;background:#432b32;color:var(--red);font-weight:700}
+.incident-copy{flex:1;min-width:0}
+.incident-copy strong,.incident-copy small{display:block}
+.incident-copy strong{font-size:12px}
+.incident-copy small{font-size:10px;color:var(--muted);margin-top:2px}
+.incident-meta{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.incident-meta time{font-size:10px;color:var(--muted);white-space:nowrap}
+.incident-resolution{font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;background:#3b3020;color:var(--amber);white-space:nowrap}
+.incident-resolution[data-resolution="resolved"],.incident-resolution[data-resolution="closed"]{background:#173b35;color:var(--mint)}
+.incident-resolution[data-resolution="historical"],.incident-resolution[data-resolution="notice"]{background:#263347;color:#bcc8d8}
+@media(max-width:560px){.incident-panel{padding:14px}.incident-heading{align-items:flex-start;gap:8px;flex-direction:column}.incident-controls{width:100%;justify-content:flex-end}.incident-item{align-items:flex-start;padding:9px}.incident-meta time{white-space:normal;text-align:right}}

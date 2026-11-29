@@ -20,6 +20,8 @@ class BookingSlotConflict(ValueError):
 
 class UpstashRedis:
     MONITOR_HEARTBEAT_KEY = "fitbot:monitor:reconcile_heartbeat"
+    INCIDENT_EVENTS_KEY = "fitbot:monitor:incident_events"
+    INCIDENT_EVENTS_MAX_ITEMS = 100
     UNCERTAIN_VERIFICATION_PREFIX = "fitbot:verify:uncertain:"
     ALERT_PREFIX = "fitbot:monitor:alert:"
     ALERT_TTL_SECONDS = 90 * 24 * 60 * 60
@@ -67,6 +69,38 @@ class UpstashRedis:
         except ValueError:
             return None
         return value if value.tzinfo else None
+
+    def record_incident_event(self, kind, status, **details):
+        """Keep a bounded, non-sensitive history of delivered incident alerts."""
+        if kind not in ("booking", "watchdog"):
+            raise ValueError("Unknown incident kind")
+        event = {
+            "kind": kind,
+            "status": str(status)[:80],
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        for field in ("booking_id", "person_id", "date", "time", "name", "error_code"):
+            if field in details and details[field] is not None:
+                event[field] = str(details[field])[:120]
+        return self._command([
+            "EVAL",
+            "redis.call('LPUSH',KEYS[1],ARGV[1]); "
+            "redis.call('LTRIM',KEYS[1],0,ARGV[2]); "
+            "redis.call('EXPIRE',KEYS[1],ARGV[3]); return 1",
+            1,
+            self.INCIDENT_EVENTS_KEY,
+            json.dumps(event, ensure_ascii=False, separators=(",", ":")),
+            self.INCIDENT_EVENTS_MAX_ITEMS - 1,
+            self.RESULTS_TTL_SECONDS,
+        ])
+
+    def list_incident_events(self, limit=50):
+        count = max(1, min(int(limit), self.INCIDENT_EVENTS_MAX_ITEMS))
+        values = self._command(["LRANGE", self.INCIDENT_EVENTS_KEY, 0, count - 1]) or []
+        try:
+            return [json.loads(value) for value in values]
+        except (TypeError, json.JSONDecodeError) as error:
+            raise RedisUnavailable("Stored incident history is invalid") from error
 
     def claim_uncertain_verification(self, booking_id):
         """Allow just one remote status check per booking, even across cron runs."""

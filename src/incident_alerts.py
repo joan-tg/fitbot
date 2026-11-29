@@ -44,6 +44,14 @@ def _send_email(alert_id, subject, body):
     response.raise_for_status()
 
 
+def _remember_alert(redis, kind, status, **details):
+    """History is best-effort and cannot turn a sent email into a retry."""
+    try:
+        redis.record_incident_event(kind, status, **details)
+    except Exception:
+        logger.exception("Could not store incident alert history")
+
+
 def _opening(record):
     try:
         value = datetime.fromisoformat(record["opens_at"])
@@ -119,6 +127,15 @@ def send_booking_incidents(redis, records, now, dry_run=False):
         try:
             _send_email(alert_id, subject, body)
             redis.mark_alert_sent(alert_id)
+            _remember_alert(
+                redis, "booking", status,
+                booking_id=booking_id,
+                person_id=record.get("person_id"),
+                date=record.get("date"),
+                time=record.get("time"),
+                name=record.get("name"),
+                error_code=record.get("error_code"),
+            )
             sent += 1
         except (requests.RequestException, KeyError, ValueError):
             logger.exception("FitBot incident email could not be sent")
@@ -148,6 +165,7 @@ def monitor_heartbeat(redis, now):
                 "Comprueba la tarea recurrente de QStash.",
             )
             redis.mark_alert_sent(alert_id)
+            _remember_alert(redis, "watchdog", "qstash_reconciliation_never_seen")
         except (requests.RequestException, KeyError, ValueError):
             logger.exception("FitBot missing heartbeat email could not be sent")
             redis.release_alert(alert_id)
@@ -169,6 +187,7 @@ def monitor_heartbeat(redis, now):
             "y las reservas pendientes en https://fitbot-theta.vercel.app .",
         )
         redis.mark_alert_sent(alert_id)
+        _remember_alert(redis, "watchdog", "qstash_reconciliation_stopped")
     except (requests.RequestException, KeyError, ValueError):
         logger.exception("FitBot watchdog email could not be sent")
         redis.release_alert(alert_id)
