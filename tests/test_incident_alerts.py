@@ -1,0 +1,175 @@
+"""Only persistent booking incidents generate idempotent email notifications."""
+
+import io
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from incident_alerts import monitor_heartbeat, send_booking_incidents  # noqa: E402
+from api import monitor  # noqa: E402
+
+NOW = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
+
+
+class FakeRedis:
+    def __init__(self, heartbeat=None):
+        self.alerts = set()
+        self.heartbeat = heartbeat
+
+    def claim_alert(self, key):
+        if key in self.alerts:
+            return False
+        self.alerts.add(key)
+        return True
+
+    def mark_alert_sent(self, key):
+        pass
+
+    def release_alert(self, key):
+        self.alerts.discard(key)
+
+    def last_reconciliation(self):
+        return self.heartbeat
+
+
+def setup_email(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("RESEND_API_KEY", "test-api-key")
+    monkeypatch.setenv("FITBOT_ALERT_FROM", "FitBot <alerts@example.com>")
+    monkeypatch.setenv("FITBOT_ALERT_TO", "owner@example.com")
+
+
+def record(status, booking_id="a" * 32, opening=None):
+    return {
+        "id": booking_id,
+        "status": status,
+        "person_id": "person_1",
+        "date": "2026-12-02",
+        "time": "10:00",
+        "name": "CrossFit",
+        "opens_at": (opening or NOW - timedelta(minutes=30)).isoformat(),
+        "updated_at": NOW.isoformat(),
+    }
+
+
+def test_only_incidents_send_once(monkeypatch):
+    setup_email(monkeypatch)
+    messages = []
+    monkeypatch.setattr(
+        "incident_alerts._send_email",
+        lambda key, subject, body: messages.append((key, subject, body)),
+    )
+    redis = FakeRedis()
+    bookings = [record("booking_confirmed"), record("booking_failed", "b" * 32)]
+    assert send_booking_incidents(redis, bookings, NOW) == 1
+    assert send_booking_incidents(redis, bookings, NOW) == 0
+    assert len(messages) == 1
+    assert "Joan" in messages[0][1]
+    assert "CrossFit" in messages[0][2]
+
+
+def test_dry_run_preview_and_missing_email_never_send(monkeypatch):
+    setup_email(monkeypatch)
+    monkeypatch.setattr(
+        "incident_alerts._send_email", lambda *args: pytest.fail("must not send")
+    )
+    assert (
+        send_booking_incidents(
+            FakeRedis(), [record("booking_failed")], NOW, dry_run=True
+        )
+        == 0
+    )
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    assert send_booking_incidents(FakeRedis(), [record("booking_failed")], NOW) == 0
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.delenv("RESEND_API_KEY")
+    assert send_booking_incidents(FakeRedis(), [record("booking_failed")], NOW) == 0
+
+
+def test_temporary_schedule_failure_waits_before_alert(monkeypatch):
+    setup_email(monkeypatch)
+    sent = []
+    monkeypatch.setattr("incident_alerts._send_email", lambda *args: sent.append(args))
+    redis = FakeRedis()
+    bookings = [record("schedule_failed", opening=NOW + timedelta(days=8))]
+    assert send_booking_incidents(redis, bookings, NOW) == 0
+    assert sent == []
+
+
+def test_historical_incident_never_triggers_old_email(monkeypatch):
+    setup_email(monkeypatch)
+    monkeypatch.setattr(
+        "incident_alerts._send_email", lambda *args: pytest.fail("historical incident")
+    )
+    old = record("booking_failed")
+    old["updated_at"] = (NOW - timedelta(days=5)).isoformat()
+    assert send_booking_incidents(FakeRedis(), [old], NOW) == 0
+
+
+def test_failed_delivery_releases_alert_for_retry(monkeypatch):
+    setup_email(monkeypatch)
+    redis = FakeRedis()
+
+    def fail(*args):
+        raise requests.Timeout("test")
+
+    monkeypatch.setattr("incident_alerts._send_email", fail)
+    assert send_booking_incidents(redis, [record("booking_missed")], NOW) == 0
+    assert not redis.alerts
+
+
+def test_stopped_reconciliation_alerted_once_per_outage(monkeypatch):
+    setup_email(monkeypatch)
+    sent = []
+    monkeypatch.setattr("incident_alerts._send_email", lambda *args: sent.append(args))
+    redis = FakeRedis(NOW - timedelta(hours=1))
+    assert monitor_heartbeat(redis, NOW) == "notified"
+    assert monitor_heartbeat(redis, NOW + timedelta(minutes=5)) == "already_notified"
+    assert len(sent) == 1
+    redis.heartbeat = NOW + timedelta(minutes=10)
+    assert monitor_heartbeat(redis, NOW + timedelta(minutes=11)) == "healthy"
+    assert monitor_heartbeat(redis, NOW + timedelta(hours=1)) == "notified"
+    assert len(sent) == 2
+
+
+def test_missing_reconciliation_heartbeat_is_an_incident(monkeypatch):
+    setup_email(monkeypatch)
+    sent = []
+    monkeypatch.setattr("incident_alerts._send_email", lambda *args: sent.append(args))
+    redis = FakeRedis()
+    assert monitor_heartbeat(redis, NOW) == "notified"
+    assert monitor_heartbeat(redis, NOW + timedelta(hours=1)) == "already_notified"
+    assert len(sent) == 1
+
+
+class FakeHandler:
+    def __init__(self, token):
+        self.headers = {"Authorization": "Bearer " + token}
+        self.wfile = io.BytesIO()
+        self.code = None
+
+    def send_response(self, code):
+        self.code = code
+
+    def send_header(self, *_):
+        pass
+
+    def end_headers(self):
+        pass
+
+
+def test_watchdog_requires_cron_secret_and_production(monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-secret")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    request = FakeHandler("wrong")
+    monitor.handler.do_GET(request)
+    assert request.code == 401
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    request = FakeHandler("cron-secret")
+    monitor.handler.do_GET(request)
+    assert request.code == 403

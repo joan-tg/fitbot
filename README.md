@@ -67,6 +67,40 @@ The endpoint checks that all four booking fields exactly match one entry in `res
 
 ## AimHarder booking synchronization
 
+### Alertas por correo solo ante incidencias (optativas)
+
+FitBot conserva el correo de confirmación que ya envía AimHarder: **no** envía
+correos por reservas correctas. En Production, el reconciliador QStash de cada
+cinco minutos revisa las reservas y envía, como máximo una vez por incidencia:
+
+- `booking_failed`, `outcome_unconfirmed` y `booking_missed` recientes (24 horas).
+- `schedule_failed` persistente cuando debía haberse publicado a QStash.
+
+El envío utiliza la API HTTPS de Resend, un identificador de deduplicación
+por incidencia tanto en Redis como en Resend y un máximo de cinco mensajes
+por ejecución. Si el correo falla, se puede reintentar sin alterar reservas.
+La lectura de las reservas y las notificaciones **nunca** hacen reintentos de
+reservas de resultado desconocido. Preview y `DRY_RUN=true` no envían correos.
+
+**Configuración necesaria en Vercel Production:**
+
+1. Crear una cuenta Resend y verificar un dominio remitente propio.
+2. Crear `RESEND_API_KEY` como **Secret** de Production.
+3. Establecer `FITBOT_ALERT_FROM` como remitente de ese dominio verificado,
+   por ejemplo `FitBot <alertas@dominio-validado.example>`.
+4. Establecer `FITBOT_ALERT_TO` como dirección de destino autorizada.
+5. Generar un `CRON_SECRET` aleatorio como **Secret** de Production.
+6. Volver a desplegar Production para que el runtime reciba las variables.
+
+La tarea independiente `GET /api/monitor` está registrada en `vercel.json` a
+las 08:00 UTC diariamente. Vercel Cron envía `Authorization: Bearer CRON_SECRET`
+y este endpoint comprueba el último latido de QStash guardado en Redis. Si la
+reconciliación lleva más de 20 minutos sin funcionar, envía un aviso por cada
+interrupción, sin depender del propio QStash. Sin las variables anteriores,
+el sistema de correos no está activado. Nunca reutilizar contraseñas de
+AimHarder como credenciales de correo.
+
+
 ### Programación anticipada del mes siguiente
 
 El panel permite preparar reservas de todo el mes actual y del mes siguiente.
