@@ -4,7 +4,7 @@ import hmac
 import json
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -19,7 +19,11 @@ from api.bookings import (
 )
 from redis_store import RedisUnavailable, UpstashRedis
 from scheduled import load_config
-from incident_alerts import send_activation_test_once, send_booking_incidents
+from incident_alerts import (
+    monitor_heartbeat,
+    send_activation_test_once,
+    send_booking_incidents,
+)
 from google_calendar import create_joan_calendar_event
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -389,6 +393,22 @@ class handler(BaseHTTPRequestHandler):
             return _respond(self, 503, {"error": "Reconciliation unavailable"})
 
     def do_GET(self):
+        # The independent Vercel Cron reuses this endpoint to stay within
+        # Hobby's 12-function limit. It never runs booking reconciliation.
+        cron_secret = os.environ.get("CRON_SECRET")
+        auth = self.headers.get("Authorization", "")
+        if cron_secret and hmac.compare_digest(auth, f"Bearer {cron_secret}"):
+            if os.environ.get("VERCEL_ENV") != "production":
+                return _respond(self, 403, {"error": "Production only"})
+            try:
+                return _respond(
+                    self,
+                    200,
+                    {"status": monitor_heartbeat(UpstashRedis(), datetime.now(timezone.utc))},
+                )
+            except RedisUnavailable:
+                logger.exception("Independent watchdog could not reach Redis")
+                return _respond(self, 503, {"error": "Monitor unavailable"})
         # Manual invocation for a maintainer; scheduled runs use signed QStash POSTs.
         if not _authorized(self):
             return _respond(self, 401, {"error": "Unauthorized"})

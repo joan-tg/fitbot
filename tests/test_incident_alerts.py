@@ -16,7 +16,7 @@ from incident_alerts import (  # noqa: E402
     send_activation_test_once,
     send_booking_incidents,
 )
-from api import monitor  # noqa: E402
+from api import reconcile  # noqa: E402
 
 NOW = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
 
@@ -215,9 +215,9 @@ def test_watchdog_requires_cron_secret_and_production(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "cron-secret")
     monkeypatch.setenv("VERCEL_ENV", "production")
     request = FakeHandler("wrong")
-    monitor.handler.do_GET(request)
+    reconcile.handler.do_GET(request)
     assert request.code == 401
     monkeypatch.setenv("VERCEL_ENV", "preview")
     request = FakeHandler("cron-secret")
-    monitor.handler.do_GET(request)
+    reconcile.handler.do_GET(request)
     assert request.code == 403
