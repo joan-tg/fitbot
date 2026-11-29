@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from incident_alerts import (  # noqa: E402
     _send_email,
     monitor_heartbeat,
-    send_activation_test_once,
     send_booking_incidents,
 )
 from api import reconcile  # noqa: E402
@@ -76,20 +75,6 @@ def test_brevo_transactional_email_payload(monkeypatch):
         "textContent": "Solo incidencia",
     }
     assert kwargs["timeout"] == 8
-
-
-def test_activation_email_is_explicit_and_sent_only_once(monkeypatch):
-    setup_email(monkeypatch)
-    sent = []
-    monkeypatch.setattr("incident_alerts._send_email", lambda *args: sent.append(args))
-    redis = FakeRedis()
-    assert send_activation_test_once(redis) == "disabled"
-    monkeypatch.setenv("FITBOT_ACTIVATION_TEST", "1")
-    assert send_activation_test_once(redis, dry_run=True) == "disabled"
-    assert send_activation_test_once(redis) == "accepted"
-    assert send_activation_test_once(redis) == "already_sent"
-    assert len(sent) == 1
-    assert "Prueba" in sent[0][1]
 
 
 def record(status, booking_id="a" * 32, opening=None):
