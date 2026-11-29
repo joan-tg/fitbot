@@ -125,6 +125,17 @@ def _is_expired(record, now, timezone, window_minutes):
     return now > opens_at.astimezone(timezone) + timedelta(minutes=window_minutes)
 
 
+def _booking_opening_timestamp(record, now):
+    """Order the limited publication batch by urgency, with malformed last."""
+    try:
+        opening = datetime.fromisoformat(record["opens_at"])
+        if opening.tzinfo is not None:
+            return opening.astimezone(now.tzinfo)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return datetime.max.replace(tzinfo=now.tzinfo)
+
+
 def _record_terminal_result(redis, booking, status, dry_run, error_code):
     try:
         redis.record_booking_result(
@@ -159,6 +170,9 @@ def _reconcile(redis, records, now, timezone, window_minutes, dry_run):
     candidates = sorted(
         records,
         key=lambda item: (
+            # Publish imminent bookings first when the free-tier job hits its
+            # per-run limit; old far-future records must not starve them.
+            _booking_opening_timestamp(item, now),
             _aware_timestamp(item) or datetime.min.replace(tzinfo=now.tzinfo)
         ),
     )

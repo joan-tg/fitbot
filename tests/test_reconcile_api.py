@@ -174,6 +174,38 @@ def test_pending_booking_is_published_when_window_opens(monkeypatch):
     assert sent == [record["id"]]
 
 
+def test_imminent_bookings_are_not_starved_by_old_far_future_records(monkeypatch):
+    records = [
+        booking(
+            "schedule_failed",
+            updated_at=NOW - timedelta(days=2),
+            opens_at=NOW + timedelta(days=6),
+            booking_id=f"{index:032x}",
+        )
+        for index in range(12)
+    ]
+    urgent = booking(
+        "schedule_failed",
+        updated_at=NOW - timedelta(minutes=3),
+        opens_at=NOW + timedelta(minutes=2),
+        booking_id="f" * 32,
+    )
+    records.append(urgent)
+    redis = FakeRedis(records)
+    sent = []
+
+    def fake_publish(item, store):
+        sent.append(item["id"])
+        return item, True
+
+    monkeypatch.setattr(reconcile_api, "_publish_booking", fake_publish)
+    counts = reconcile_api._reconcile(redis, records, NOW, TZ, 30, False)
+
+    assert counts["republished"] == reconcile_api.MAX_BOOKINGS_PER_RUN
+    assert sent[0] == urgent["id"]
+    assert urgent["id"] in sent
+
+
 class FakeHandler:
     def __init__(self, token="admin-token", payload=None):
         import io
