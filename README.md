@@ -98,7 +98,8 @@ reservas de resultado desconocido. Preview y `DRY_RUN=true` no envían correos.
 5. Generar un `CRON_SECRET` aleatorio como **Secret** de Production.
 6. Volver a desplegar Production para que el runtime reciba las variables.
 
-La tarea independiente `GET /api/monitor` está registrada en `vercel.json` a
+La tarea independiente `GET /api/reconcile` (con la autorización especial de
+Vercel Cron) está registrada en `vercel.json` a
 las 08:00 UTC diariamente. Vercel Cron envía `Authorization: Bearer CRON_SECRET`
 y este endpoint comprueba el último latido de QStash guardado en Redis. Si la
 reconciliación lleva más de 20 minutos sin funcionar, envía un aviso por cada
