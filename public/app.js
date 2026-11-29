@@ -10,7 +10,7 @@
     scheduled:"Programada", pending_schedule:"Pendiente", scheduling:"Programando",
     dry_run:"Simulación completada", processing:"En proceso",
     booking_confirmed:"Reserva confirmada", already_booked:"Ya reservada",
-    booking_failed:"Error de reserva", schedule_failed:"Error al programar",
+    booking_failed:"Error de reserva", schedule_failed:"Error al programar", preopening_risk:"Riesgo antes de la apertura",
     outcome_unconfirmed:"Resultado sin confirmar", booking_missed:"Ventana caducada", cancelled:"Cancelada", replaced:"Sustituida"
   }[status] || status || "Desconocido");
   const dateTime = (value, withTime = true) => {
@@ -336,7 +336,7 @@
     });
   }
   const completedStatuses = new Set(["dry_run","booking_confirmed","already_booked"]);
-  const incidentStatuses = new Set(["booking_failed","schedule_failed","outcome_unconfirmed","incorrect_credentials","class_not_found","booking_missed"]);
+  const incidentStatuses = new Set(["booking_failed","schedule_failed","preopening_risk","outcome_unconfirmed","incorrect_credentials","class_not_found","booking_missed"]);
   const pendingStatuses = new Set(["scheduled","pending_schedule","scheduling","processing"]);
   function historyCategory(status) {
     if (completedStatuses.has(status)) return "completed";
@@ -538,7 +538,9 @@
       if(entry.kind==="watchdog") return {...entry,resolution:"notice"};
       const booking=current.get(entry.booking_id);
       const currentStatus=booking?.status;
-      const resolution=completedStatuses.has(currentStatus)?"resolved"
+      const resolution=entry.status==="preopening_risk" && currentStatus==="scheduled"?"resolved"
+        :entry.status==="preopening_risk" && ["pending_schedule","scheduling","schedule_failed"].includes(currentStatus)?"open"
+        :completedStatuses.has(currentStatus)?"resolved"
         : currentStatus==="cancelled"||currentStatus==="replaced"?"closed"
         : incidentStatuses.has(currentStatus)?"open":"historical";
       return {...entry,resolution};
