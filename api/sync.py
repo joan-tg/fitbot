@@ -23,6 +23,31 @@ logger = logging.getLogger("fitbot.sync")
 CONFIRMED_STATUSES = {"booking_confirmed", "already_booked"}
 
 
+def _request_cached_client_factory(client_factory):
+    """Reuse authenticated sessions and day lookups within one sync GET only."""
+    sessions = {}
+
+    class CachedClient:
+        def __init__(self, original):
+            self.original = original
+            self.days = {}
+
+        def get_classes(self, target_day, family_id=None):
+            key = (target_day.isoformat(), family_id)
+            if key not in self.days:
+                # Do not cache failures. A later attempt may recover.
+                self.days[key] = self.original.get_classes(target_day, family_id)
+            return self.days[key]
+
+    def create(**kwargs):
+        identity = (kwargs["email"], kwargs["password"], kwargs["box_id"], kwargs["box_name"], kwargs.get("proxy"))
+        if identity not in sessions:
+            sessions[identity] = CachedClient(client_factory(**kwargs))
+        return sessions[identity]
+
+    return create
+
+
 def _respond(handler, status, payload):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
@@ -459,15 +484,18 @@ class handler(BaseHTTPRequestHandler):
             store = UpstashRedis()
             records = store.list_bookings(limit=UpstashRedis.BOOKINGS_MAX_ITEMS)
             is_preview = os.environ.get("VERCEL_ENV") == "preview"
+            cached_client_factory = _request_cached_client_factory(AimHarderClient)
             # Preview may share Production Redis on the free Upstash tier.
             # It can inspect bookings and AimHarder, but must never write to Redis.
             result = _check_confirmed_bookings(
-                config, records, now, booking_store=None if is_preview else store
+                config, records, now, client_factory=cached_client_factory,
+                booking_store=None if is_preview else store
             )
             discovery = _discover_external_bookings(
                 config,
                 records,
                 now,
+                client_factory=cached_client_factory,
                 # Discovery is always read-only. A separate, explicitly
                 # authorized action will perform any Production import.
                 booking_store=None,
