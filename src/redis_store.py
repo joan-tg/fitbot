@@ -20,6 +20,7 @@ class BookingSlotConflict(ValueError):
 
 class UpstashRedis:
     MONITOR_HEARTBEAT_KEY = "fitbot:monitor:reconcile_heartbeat"
+    UNCERTAIN_VERIFICATION_PREFIX = "fitbot:verify:uncertain:"
     ALERT_PREFIX = "fitbot:monitor:alert:"
     ALERT_TTL_SECONDS = 90 * 24 * 60 * 60
     RESULTS_KEY = "fitbot:booking_results"
@@ -66,6 +67,13 @@ class UpstashRedis:
         except ValueError:
             return None
         return value if value.tzinfo else None
+
+    def claim_uncertain_verification(self, booking_id):
+        """Allow just one remote status check per booking, even across cron runs."""
+        key = self.UNCERTAIN_VERIFICATION_PREFIX + self.booking_record_key(booking_id).rsplit(":", 1)[-1]
+        return self._command(
+            ["SET", key, "checked", "EX", self.BOOKINGS_TTL_SECONDS, "NX"]
+        ) == "OK"
 
     def claim_alert(self, alert_id):
         """Acquire an at-most-one-active-sender lease for one incident."""
