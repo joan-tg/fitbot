@@ -189,6 +189,14 @@
           </table>
         </div>
       </section>
+      <section class="panel incident-panel" id="incident-panel" aria-labelledby="incident-heading">
+        <div class="section-heading incident-heading">
+          <div><div class="eyebrow">VIGILANCIA AUTOMÁTICA</div><h2 id="incident-heading">Historial de incidencias</h2></div>
+          <div class="incident-controls"><span id="incident-count" class="muted small-text"></span><label class="muted small-text" for="incident-filter">Mostrar</label><select id="incident-filter"><option value="all">Todas</option><option value="open">Pendientes</option><option value="closed">Resueltas o cerradas</option></select></div>
+        </div>
+        <p class="muted small-text incident-intro">Incidencias registradas en Redis y avisos aceptados por Brevo. No consulta AimHarder.</p>
+        <div id="incident-list" class="incident-list" aria-live="polite"><div class="empty-state">Cargando incidencias…</div></div>
+      </section>
       <footer class="footer"><span>FITBOT <b>·</b> AUTOMATIZACIÓN DE RESERVAS</span><span>Europe/Madrid</span></footer>
     </div>
   </main>
