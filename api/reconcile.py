@@ -19,7 +19,7 @@ from api.bookings import (
 )
 from redis_store import RedisUnavailable, UpstashRedis
 from scheduled import load_config
-from incident_alerts import send_booking_incidents
+from incident_alerts import send_activation_test_once, send_booking_incidents
 from google_calendar import create_joan_calendar_event
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -366,6 +366,9 @@ class handler(BaseHTTPRequestHandler):
             try:
                 redis.mark_reconciliation_alive(now)
                 fresh = redis.list_bookings(limit=UpstashRedis.BOOKINGS_MAX_ITEMS)
+                counts["activation_email_test"] = send_activation_test_once(
+                    redis, dry_run=dry_run
+                )
                 counts["incident_emails"] = send_booking_incidents(
                     redis, fresh, now, dry_run=dry_run
                 )
