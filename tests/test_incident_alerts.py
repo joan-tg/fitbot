@@ -144,6 +144,16 @@ def test_historical_incident_never_triggers_old_email(monkeypatch):
     assert send_booking_incidents(FakeRedis(), [old], NOW) == 0
 
 
+def test_uncertain_incident_waits_for_one_time_status_check(monkeypatch):
+    setup_email(monkeypatch)
+    monkeypatch.setattr(
+        "incident_alerts._send_email", lambda *args: pytest.fail("alert too early")
+    )
+    recent = record("outcome_unconfirmed")
+    recent["updated_at"] = (NOW - timedelta(minutes=1)).isoformat()
+    assert send_booking_incidents(FakeRedis(), [recent], NOW) == 0
+
+
 def test_failed_delivery_releases_alert_for_retry(monkeypatch):
     setup_email(monkeypatch)
     redis = FakeRedis()

@@ -24,6 +24,7 @@ from incident_alerts import (
     send_booking_incidents,
 )
 from google_calendar import create_joan_calendar_event
+from uncertain_verification import verify_uncertain_bookings
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger("fitbot.reconcile")
@@ -369,6 +370,15 @@ class handler(BaseHTTPRequestHandler):
             try:
                 redis.mark_reconciliation_alive(now)
                 fresh = redis.list_bookings(limit=UpstashRedis.BOOKINGS_MAX_ITEMS)
+                try:
+                    verification = verify_uncertain_bookings(
+                        redis, fresh, config, now, dry_run=dry_run
+                    )
+                    counts["uncertain_verification"] = verification
+                    if verification["confirmed"]:
+                        fresh = redis.list_bookings(limit=UpstashRedis.BOOKINGS_MAX_ITEMS)
+                except Exception:
+                    logger.exception("Optional uncertain verification failed")
                 counts["incident_emails"] = send_booking_incidents(
                     redis, fresh, now, dry_run=dry_run
                 )

@@ -85,6 +85,15 @@ podría recibirse un duplicado en el siguiente intento.
 La lectura de las reservas y las notificaciones **nunca** hacen reintentos de
 reservas de resultado desconocido. Preview y `DRY_RUN=true` no envían correos.
 
+Para reservas `outcome_unconfirmed` recientes, el reconciliador comprueba de
+forma conservadora si la clase exacta aparece reservada en AimHarder: espera
+dos minutos, verifica **como máximo una por ejecución** y guarda en Redis una
+marca que impide volver a consultar la misma reserva. Solo una confirmación
+inequívoca (`bookState=1`) cambia el estado a `already_booked`; si no se puede
+confirmar, se mantiene la incidencia y se envía el aviso habitual. No crea ni
+reintenta reservas y no consulta reservas confirmadas. Las comprobaciones
+fallidas tampoco se repiten automáticamente para proteger la cuota gratuita.
+
 **Configuración necesaria en Vercel Production:**
 
 1. Crear una cuenta Brevo y añadir/verificar una **dirección remitente** mediante
