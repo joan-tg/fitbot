@@ -67,6 +67,19 @@ The endpoint checks that all four booking fields exactly match one entry in `res
 
 ## AimHarder booking synchronization
 
+### Optimización de consultas informativas
+
+La sincronización de entrada comparte, **solo durante esa petición HTTP**, la
+sesión de cada cuenta y las lecturas de un mismo día entre la comprobación de
+reservas y la búsqueda de reservas externas. No se guardan respuestas de
+AimHarder entre peticiones: un nuevo inicio de sesión consulta datos frescos.
+
+Los cupos en tiempo real se reutilizan durante un máximo de 15 minutos dentro
+de la pestaña actual (2 minutos cuando falló la consulta). La acción explícita
+**Actualizar** omite esa caché y vuelve a consultar AimHarder. El cacheo no
+afecta la ejecución de reservas, la verificación inmediata tras reservar ni
+la reconciliación de resultados inciertos.
+
 ### Alertas por correo solo ante incidencias (optativas)
 
 FitBot conserva el correo de confirmación que ya envía AimHarder: **no** envía
