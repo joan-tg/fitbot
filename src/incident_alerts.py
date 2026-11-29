@@ -9,11 +9,13 @@ import requests
 logger = logging.getLogger("fitbot.incident_alerts")
 EMAIL_URL = "https://api.brevo.com/v3/smtp/email"
 MAX_ALERTS_PER_RUN = 5
+PREOPEN_WARNING_MINUTES = 15
+PREOPEN_STALE_MINUTES = 2
+PREOPEN_STATUSES = {"pending_schedule", "scheduling", "schedule_failed"}
 ALERTABLE = {
     "booking_failed": "La reserva ha fallado",
     "outcome_unconfirmed": "Resultado sin confirmar: revisar AimHarder",
     "booking_missed": "Se ha perdido la ventana de reserva",
-    "schedule_failed": "La programación sigue fallando en QStash",
 }
 
 
@@ -72,21 +74,33 @@ def _eligible(record, now):
             return False
     except (TypeError, ValueError):
         return False
-    if status != "schedule_failed" and not timedelta(0) <= now - updated <= timedelta(
-        hours=24
-    ):
+    if not timedelta(0) <= now - updated <= timedelta(hours=24):
         return False
     # Allow the next bounded reconciliation to clarify recent uncertain outcomes
     # before warning the owner. Never delay other terminal failures.
     if status == "outcome_unconfirmed" and now - updated < timedelta(minutes=2):
         return False
-    if status == "schedule_failed":
-        # Do not alert on transient QStash failures while automatic recovery
-        # continues. Check one hour after the latest publication opportunity.
-        opening = _opening(record)
-        if opening is None or now < opening - timedelta(days=7) + timedelta(hours=2):
-            return False
     return True
+
+
+def _preopening_risk(record, now):
+    """Warn only for an unresolved, imminent QStash publication problem."""
+    if record.get("status") not in PREOPEN_STATUSES:
+        return False
+    opening = _opening(record)
+    if opening is None:
+        return False
+    remaining = opening - now
+    if not timedelta(0) < remaining <= timedelta(minutes=PREOPEN_WARNING_MINUTES):
+        return False
+    raw_updated = record.get("updated_at") or record.get("created_at")
+    try:
+        updated = datetime.fromisoformat(raw_updated)
+        return updated.tzinfo is not None and now - updated >= timedelta(
+            minutes=PREOPEN_STALE_MINUTES
+        )
+    except (TypeError, ValueError):
+        return False
 
 
 def send_booking_incidents(redis, records, now, dry_run=False):
@@ -101,27 +115,41 @@ def send_booking_incidents(redis, records, now, dry_run=False):
     for record in records:
         if sent >= MAX_ALERTS_PER_RUN:
             break
-        if not _eligible(record, now):
+        risk = _preopening_risk(record, now)
+        if not risk and not _eligible(record, now):
             continue
         booking_id = record.get("id")
         if not isinstance(booking_id, str):
             continue
-        status = record["status"]
+        status = "preopening_risk" if risk else record["status"]
         alert_id = f"booking:{booking_id}:{status}"
         if not redis.claim_alert(alert_id):
             continue
         person = {"person_1": "Joan", "person_2": "Paula"}.get(
             record.get("person_id"), "Persona no identificada"
         )
-        subject = f"[FitBot] Incidencia: {person} · {record.get('date', '?')}"
+        subject = (
+            f"[FitBot] Riesgo antes de la apertura: {person} · {record.get('date', '?')}"
+            if risk else f"[FitBot] Incidencia: {person} · {record.get('date', '?')}"
+        )
+        description = (
+            "La apertura está a menos de 15 minutos y la publicación en QStash "
+            "aún no consta como completada. FitBot seguirá intentando recuperarla "
+            "automáticamente; revisa la programación en la app."
+            if risk else ALERTABLE[status]
+        )
+        advice = (
+            "No reprogrames a ciegas: comprueba el estado antes de actuar."
+            if risk else "Comprueba AimHarder antes de volver a intentar una reserva."
+        )
         body = (
-            f"{ALERTABLE[status]}\n\n"
+            f"{description}\n\n"
             f"Persona: {person}\n"
             f"Clase: {record.get('name', 'Sin nombre')}\n"
             f"Fecha y hora: {record.get('date', '?')} {record.get('time', '?')}\n"
-            f"Estado: {status}\n"
+            f"Estado: {record['status']}\n"
             f"Código: {record.get('error_code') or 'no disponible'}\n\n"
-            "Comprueba AimHarder antes de volver a intentar una reserva.\n"
+            f"{advice}\n"
             "https://fitbot-theta.vercel.app\n"
         )
         try:

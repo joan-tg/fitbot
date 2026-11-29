@@ -134,6 +134,45 @@ def test_temporary_schedule_failure_waits_before_alert(monkeypatch):
     assert sent == []
 
 
+@pytest.mark.parametrize("status", ["pending_schedule", "scheduling", "schedule_failed"])
+def test_imminent_unpublished_booking_alerts_once_without_aimharder(
+    monkeypatch, status
+):
+    setup_email(monkeypatch)
+    sent = []
+    monkeypatch.setattr("incident_alerts._send_email", lambda *args: sent.append(args))
+    redis = FakeRedis()
+    pending = record(status, opening=NOW + timedelta(minutes=9))
+    pending["updated_at"] = (NOW - timedelta(minutes=4)).isoformat()
+
+    assert send_booking_incidents(redis, [pending], NOW) == 1
+    assert send_booking_incidents(redis, [pending], NOW) == 0
+    assert len(sent) == 1
+    assert sent[0][0].endswith(":preopening_risk")
+    assert "Riesgo antes de la apertura" in sent[0][1]
+    assert "QStash" in sent[0][2]
+
+
+def test_preopening_warning_avoids_false_alarms_and_old_records(monkeypatch):
+    setup_email(monkeypatch)
+    monkeypatch.setattr(
+        "incident_alerts._send_email",
+        lambda *args: pytest.fail("No imminent unresolved publication"),
+    )
+    redis = FakeRedis()
+    far = record("schedule_failed", opening=NOW + timedelta(hours=2))
+    far["updated_at"] = (NOW - timedelta(minutes=5)).isoformat()
+    recent = record("scheduling", opening=NOW + timedelta(minutes=5))
+    recent["updated_at"] = (NOW - timedelta(seconds=30)).isoformat()
+    already_open = record("pending_schedule", opening=NOW - timedelta(minutes=1))
+    already_open["updated_at"] = (NOW - timedelta(minutes=5)).isoformat()
+    confirmed = record("scheduled", opening=NOW + timedelta(minutes=5))
+    confirmed["updated_at"] = (NOW - timedelta(minutes=5)).isoformat()
+    assert send_booking_incidents(
+        redis, [far, recent, already_open, confirmed], NOW
+    ) == 0
+
+
 def test_historical_incident_never_triggers_old_email(monkeypatch):
     setup_email(monkeypatch)
     monkeypatch.setattr(

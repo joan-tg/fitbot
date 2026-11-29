@@ -8,6 +8,7 @@ assert.ok(html.includes('id="incident-panel"'));
 assert.ok(html.includes('id="incident-filter"'));
 assert.ok(css.includes('#dashboard[data-view="simple"] .incident-panel'));
 assert.ok(js.includes('state.incidentEvents=resultData.incidents||[]'));
+assert.ok(js.includes('preopening_risk:"Riesgo antes de la apertura"'));
 const match=js.match(/function incidentHistoryEntries\(\) \{[\s\S]*?\n  \}/);
 assert.ok(match,"Incident history merger missing");
 const state={
