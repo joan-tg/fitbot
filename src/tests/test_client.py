@@ -189,6 +189,27 @@ class TestAimHarderClient:
             with pytest.raises(AimHarderUnavailable, match="HTTP 503"):
                 AimHarderClient(email="foo", password="bar", box_id=1, box_name="foo")
 
+    def test_unrecognized_login_failure_is_safe_to_retry(self):
+        with patch("requests.Session.post") as m_post:
+            m_post.return_value.status_code = HTTPStatus.FORBIDDEN
+            m_post.return_value.json.return_value = {"error": {"message": "temporary"}}
+            with pytest.raises(AimHarderUnavailable, match="HTTP 403"):
+                AimHarderClient(email="foo", password="bar", box_id=1, box_name="foo")
+
+    def test_unrecognized_unauthorized_login_does_not_retry_password(self):
+        with patch("requests.Session.post") as m_post:
+            m_post.return_value.status_code = HTTPStatus.UNAUTHORIZED
+            m_post.return_value.json.return_value = {"error": {"message": "unknown"}}
+            with pytest.raises(IncorrectCredentials):
+                AimHarderClient(email="foo", password="bar", box_id=1, box_name="foo")
+
+    def test_login_rate_limit_uses_bounded_auth_retry(self):
+        with patch("requests.Session.post") as m_post:
+            m_post.return_value.status_code = HTTPStatus.TOO_MANY_REQUESTS
+            m_post.return_value.json.side_effect = ValueError("invalid JSON")
+            with pytest.raises(TooManyWrongAttempts):
+                AimHarderClient(email="foo", password="bar", box_id=1, box_name="foo")
+
     def test_get_classes_timeout_is_classified_as_pre_booking_outage(self):
         with patch("requests.Session.post") as m_post:
             m_post.return_value.status_code = HTTPStatus.OK
