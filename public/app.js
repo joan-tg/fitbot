@@ -2,7 +2,9 @@
   "use strict";
   const API = { bookings: "/api/bookings?limit=100", results: "/api/results?limit=100", sync: "/api/sync", credits: "/api/monthly_credits", liveCredits: "/api/monthly_credits?source=live" };
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], incidentEvents: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
+  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], incidentEvents: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, liveCreditsFetchedAt: 0, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
+  const LIVE_CREDITS_CACHE_MS = 15 * 60 * 1000;
+  const LIVE_CREDITS_FAILURE_PAUSE_MS = 2 * 60 * 1000;
   const personName = (id) => id === "person_1" ? "Joan" : id === "person_2" ? "Paula" : id || "—";
   const statusName = (status) => ({
     scheduled:"Programada", pending_schedule:"Pendiente", scheduling:"Programando",
@@ -149,6 +151,7 @@
     }
   }
   async function connect(token) {
+    if(state.token!==token){state.liveCredits=null;state.liveCreditsFetchedAt=0;}
     state.token=token;
     const sessionInfo=await request("/api/bookings?limit=1");
     state.environment=sessionInfo.environment||"";
@@ -558,12 +561,15 @@
     }).join("");
   }
   $("incident-filter").addEventListener("change",renderIncidentHistory);
-  async function refreshAll(initialBookings) {
+  async function refreshAll(initialBookings, forceLiveCredits=false) {
+    const cacheAge=Date.now()-state.liveCreditsFetchedAt;
+    const cacheLifetime=state.liveCredits?LIVE_CREDITS_CACHE_MS:LIVE_CREDITS_FAILURE_PAUSE_MS;
+    const reuseCredits=!forceLiveCredits && state.liveCreditsFetchedAt>0 && cacheAge>=0 && cacheAge<cacheLifetime;
     const [bookingData,resultData,creditsData,liveCreditsData]=await Promise.all([
       initialBookings ? Promise.resolve(initialBookings) : request(API.bookings),
       request(API.results).catch(()=>({results:[]})),
       request(API.credits).catch(()=>null),
-      request(API.liveCredits).catch(()=>null)
+      reuseCredits ? Promise.resolve(state.liveCredits) : request(API.liveCredits).catch(()=>null)
     ]);
     state.bookings=bookingData.bookings||[];
     state.monitor=bookingData.monitor||null;
@@ -574,6 +580,7 @@
     state.incidentEvents=resultData.incidents||[];
     state.monthlyCredits=creditsData;
     state.liveCredits=liveCreditsData;
+    if(!reuseCredits) state.liveCreditsFetchedAt=Date.now();
     state.monthlyCreditsReadOnly=creditsData?.read_only===true;
     renderStats(); renderHealth(); renderQuotaWarnings(); renderBookings(); renderActivity(); renderIncidentHistory(); renderCalendar();
     $("last-updated").textContent="Actualizado "+new Intl.DateTimeFormat("es-ES",{hour:"2-digit",minute:"2-digit"}).format(new Date());
@@ -700,11 +707,11 @@
     finally {button.disabled=false;}
   });
   $("logout-button").addEventListener("click",()=>{
-    state.token="";sessionStorage.removeItem("fitbot_admin_token");$("admin-token").value="";state.bookingMode="unknown";showDashboard(false);
+    state.token="";sessionStorage.removeItem("fitbot_admin_token");$("admin-token").value="";state.bookingMode="unknown";state.liveCredits=null;state.liveCreditsFetchedAt=0;showDashboard(false);
   });
   async function refresh() {
     $("refresh-button").disabled=true;
-    try { await refreshAll(); toast("Datos actualizados"); }
+    try { await refreshAll(undefined,true); toast("Datos actualizados"); }
     catch(error){toast(error.message);}
     finally{$("refresh-button").disabled=false;}
   }
@@ -722,7 +729,7 @@
         headers:{"Content-Type":"application/json"},
         body:JSON.stringify({confirm_import:true})
       });
-      await refreshAll();
+      await refreshAll(undefined,true);
       const imported=result.imported||0;
       const failed=(result.discovery_unverified||[]).length;
       renderSyncNotice({
