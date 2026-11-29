@@ -1,6 +1,5 @@
-"""Incident-only, idempotent email delivery. No messages in Preview or dry run."""
+"""Incident-only email delivery, deduplicated in Redis."""
 
-import hashlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -8,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 logger = logging.getLogger("fitbot.incident_alerts")
-EMAIL_URL = "https://api.resend.com/emails"
+EMAIL_URL = "https://api.brevo.com/v3/smtp/email"
 MAX_ALERTS_PER_RUN = 5
 ALERTABLE = {
     "booking_failed": "La reserva ha fallado",
@@ -21,24 +20,24 @@ ALERTABLE = {
 def email_configured():
     return all(
         os.environ.get(name)
-        for name in ("RESEND_API_KEY", "FITBOT_ALERT_FROM", "FITBOT_ALERT_TO")
+        for name in ("BREVO_API_KEY", "FITBOT_ALERT_FROM", "FITBOT_ALERT_TO")
     )
 
 
 def _send_email(alert_id, subject, body):
-    """Use stable provider-side idempotency keys for ambiguous HTTP timeouts."""
+    """Send through Brevo using a verified individual sender (no domain needed)."""
     response = requests.post(
         EMAIL_URL,
         headers={
-            "Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+            "api-key": os.environ["BREVO_API_KEY"],
+            "accept": "application/json",
             "Content-Type": "application/json",
-            "Idempotency-Key": hashlib.sha256(alert_id.encode()).hexdigest(),
         },
         json={
-            "from": os.environ["FITBOT_ALERT_FROM"],
-            "to": [os.environ["FITBOT_ALERT_TO"]],
+            "sender": {"name": "FitBot", "email": os.environ["FITBOT_ALERT_FROM"]},
+            "to": [{"email": os.environ["FITBOT_ALERT_TO"]}],
             "subject": subject,
-            "text": body,
+            "textContent": body,
         },
         timeout=8,
     )

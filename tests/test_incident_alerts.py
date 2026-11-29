@@ -10,7 +10,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from incident_alerts import monitor_heartbeat, send_booking_incidents  # noqa: E402
+from incident_alerts import _send_email, monitor_heartbeat, send_booking_incidents  # noqa: E402
 from api import monitor  # noqa: E402
 
 NOW = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
@@ -39,9 +39,38 @@ class FakeRedis:
 
 def setup_email(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
-    monkeypatch.setenv("RESEND_API_KEY", "test-api-key")
-    monkeypatch.setenv("FITBOT_ALERT_FROM", "FitBot <alerts@example.com>")
+    monkeypatch.setenv("BREVO_API_KEY", "test-api-key")
+    monkeypatch.setenv("FITBOT_ALERT_FROM", "alerts@example.com")
     monkeypatch.setenv("FITBOT_ALERT_TO", "owner@example.com")
+
+
+def test_brevo_transactional_email_payload(monkeypatch):
+    setup_email(monkeypatch)
+    calls = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response()
+
+    monkeypatch.setattr("incident_alerts.requests.post", fake_post)
+    _send_email("booking:example:booking_failed", "[FitBot] Prueba", "Solo incidencia")
+
+    assert len(calls) == 1
+    url, kwargs = calls[0]
+    assert url == "https://api.brevo.com/v3/smtp/email"
+    assert kwargs["headers"]["api-key"] == "test-api-key"
+    assert "Authorization" not in kwargs["headers"]
+    assert kwargs["json"] == {
+        "sender": {"name": "FitBot", "email": "alerts@example.com"},
+        "to": [{"email": "owner@example.com"}],
+        "subject": "[FitBot] Prueba",
+        "textContent": "Solo incidencia",
+    }
+    assert kwargs["timeout"] == 8
 
 
 def record(status, booking_id="a" * 32, opening=None):
@@ -87,7 +116,7 @@ def test_dry_run_preview_and_missing_email_never_send(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "preview")
     assert send_booking_incidents(FakeRedis(), [record("booking_failed")], NOW) == 0
     monkeypatch.setenv("VERCEL_ENV", "production")
-    monkeypatch.delenv("RESEND_API_KEY")
+    monkeypatch.delenv("BREVO_API_KEY")
     assert send_booking_incidents(FakeRedis(), [record("booking_failed")], NOW) == 0
 
 

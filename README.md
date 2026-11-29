@@ -76,18 +76,24 @@ cinco minutos revisa las reservas y envía, como máximo una vez por incidencia:
 - `booking_failed`, `outcome_unconfirmed` y `booking_missed` recientes (24 horas).
 - `schedule_failed` persistente cuando debía haberse publicado a QStash.
 
-El envío utiliza la API HTTPS de Resend, un identificador de deduplicación
-por incidencia tanto en Redis como en Resend y un máximo de cinco mensajes
-por ejecución. Si el correo falla, se puede reintentar sin alterar reservas.
+El envío utiliza la API HTTPS de Brevo, que permite verificar un remitente
+individual sin comprar un dominio propio. Redis reclama cada incidencia para
+evitar avisos repetidos y limita el envío a cinco mensajes por ejecución.
+Si el correo falla, se puede reintentar sin alterar reservas. Ante un timeout
+ambiguo, el proveedor podría haber aceptado el mensaje y excepcionalmente
+podría recibirse un duplicado en el siguiente intento.
 La lectura de las reservas y las notificaciones **nunca** hacen reintentos de
 reservas de resultado desconocido. Preview y `DRY_RUN=true` no envían correos.
 
 **Configuración necesaria en Vercel Production:**
 
-1. Crear una cuenta Resend y verificar un dominio remitente propio.
-2. Crear `RESEND_API_KEY` como **Secret** de Production.
-3. Establecer `FITBOT_ALERT_FROM` como remitente de ese dominio verificado,
-   por ejemplo `FitBot <alertas@dominio-validado.example>`.
+1. Crear una cuenta Brevo y añadir/verificar una **dirección remitente** mediante
+   el código enviado a ese buzón (no hace falta un dominio propio).
+2. Crear una clave API v3 de Brevo y guardarla como `BREVO_API_KEY`, **Secret**
+   de Production. No compartirla en chats ni subirla al repositorio.
+3. Establecer `FITBOT_ALERT_FROM` con la dirección exacta que se verificó en
+   Brevo (solo la dirección, sin `FitBot <...>`). Sin dominio autenticado,
+   Brevo puede mostrar al destinatario una dirección técnica de remitente.
 4. Establecer `FITBOT_ALERT_TO` como dirección de destino autorizada.
 5. Generar un `CRON_SECRET` aleatorio como **Secret** de Production.
 6. Volver a desplegar Production para que el runtime reciba las variables.
