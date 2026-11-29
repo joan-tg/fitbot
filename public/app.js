@@ -2,7 +2,7 @@
   "use strict";
   const API = { bookings: "/api/bookings?limit=100", results: "/api/results?limit=100", sync: "/api/sync", credits: "/api/monthly_credits", liveCredits: "/api/monthly_credits?source=live" };
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
+  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], incidentEvents: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
   const personName = (id) => id === "person_1" ? "Joan" : id === "person_2" ? "Paula" : id || "—";
   const statusName = (status) => ({
     scheduled:"Programada", pending_schedule:"Pendiente", scheduling:"Programando",
@@ -505,6 +505,59 @@
       <time class="activity-time">${escapeHtml(dateTime(e.time))}</time>
     </div>`).join("");
   }
+  function incidentHistoryEntries() {
+    const byKey=new Map();
+    const current=new Map(state.bookings.map(b=>[b.id,b]));
+    const put=(entry)=>{
+      const key=entry.booking_id+":"+entry.status;
+      const previous=byKey.get(key);
+      if(!previous || Date.parse(entry.recorded_at||0)>Date.parse(previous.recorded_at||0)) byKey.set(key,entry);
+    };
+    state.results.filter(r=>incidentStatuses.has(r.status)).forEach(r=>put({
+      ...r,kind:"booking",name:r.class||r.name,recorded_at:r.recorded_at||r.updated_at
+    }));
+    state.bookings.filter(b=>incidentStatuses.has(b.status)).forEach(b=>{
+      if(!byKey.has(b.id+":"+b.status)) put({
+        ...b,booking_id:b.id,kind:"booking",recorded_at:b.updated_at||b.created_at
+      });
+    });
+    state.incidentEvents.forEach(e=>{
+      if(e.kind==="watchdog") {
+        const key="watchdog:"+e.status+":"+e.recorded_at;
+        byKey.set(key,{...e});
+      } else if(e.kind==="booking") {
+        const key=e.booking_id+":"+e.status;
+        const previous=byKey.get(key);
+        byKey.set(key,{...e,...(previous||{}),alerted_at:e.recorded_at,kind:"booking"});
+      }
+    });
+    return [...byKey.values()].map(entry=>{
+      if(entry.kind==="watchdog") return {...entry,resolution:"notice"};
+      const booking=current.get(entry.booking_id);
+      const currentStatus=booking?.status;
+      const resolution=completedStatuses.has(currentStatus)?"resolved"
+        : currentStatus==="cancelled"||currentStatus==="replaced"?"closed"
+        : incidentStatuses.has(currentStatus)?"open":"historical";
+      return {...entry,resolution};
+    }).sort((a,b)=>(Date.parse(b.recorded_at||0)||0)-(Date.parse(a.recorded_at||0)||0)).slice(0,50);
+  }
+  function renderIncidentHistory() {
+    const all=incidentHistoryEntries();
+    const filter=$("incident-filter").value;
+    const entries=all.filter(e=>filter==="all" || (filter==="open"?e.resolution==="open":e.resolution==="resolved"||e.resolution==="closed"));
+    $("incident-count").textContent=entries.length+" de "+all.length;
+    if(!entries.length){$("incident-list").innerHTML='<div class="empty-state">'+(all.length?'No hay incidencias con este filtro.':'No hay incidencias registradas en el historial disponible.')+'</div>';return;}
+    const resolutionName={open:"Pendiente",resolved:"Resuelta",closed:"Cerrada",historical:"Histórica",notice:"Aviso enviado"};
+    const watchdogName={qstash_reconciliation_never_seen:"Sin actividad del reconciliador",qstash_reconciliation_stopped:"Vigilancia de QStash interrumpida"};
+    $("incident-list").innerHTML=entries.map(e=>{
+      const watchdog=e.kind==="watchdog";
+      const label=watchdog?(watchdogName[e.status]||"Incidencia de vigilancia"):statusName(e.status);
+      const detail=watchdog?"Vigilancia automática":personName(e.person_id)+" · "+(e.name||"Clase")+" · "+classDate(e.date,e.time);
+      const delivery=e.alerted_at||watchdog?'<small>Aviso aceptado por Brevo</small>':'';
+      return '<article class="incident-item"><span class="incident-symbol" aria-hidden="true">!</span><div class="incident-copy"><strong>'+escapeHtml(label)+'</strong><small>'+escapeHtml(detail)+'</small>'+delivery+'</div><div class="incident-meta"><span class="incident-resolution" data-resolution="'+escapeHtml(e.resolution)+'">'+escapeHtml(resolutionName[e.resolution])+'</span><time>'+escapeHtml(dateTime(e.recorded_at))+'</time></div></article>';
+    }).join("");
+  }
+  $("incident-filter").addEventListener("change",renderIncidentHistory);
   async function refreshAll(initialBookings) {
     const [bookingData,resultData,creditsData,liveCreditsData]=await Promise.all([
       initialBookings ? Promise.resolve(initialBookings) : request(API.bookings),
@@ -518,10 +571,11 @@
     state.bookingMode=bookingData.booking_mode||state.bookingMode;
     renderMode();
     state.results=resultData.results||[];
+    state.incidentEvents=resultData.incidents||[];
     state.monthlyCredits=creditsData;
     state.liveCredits=liveCreditsData;
     state.monthlyCreditsReadOnly=creditsData?.read_only===true;
-    renderStats(); renderHealth(); renderQuotaWarnings(); renderBookings(); renderActivity(); renderCalendar();
+    renderStats(); renderHealth(); renderQuotaWarnings(); renderBookings(); renderActivity(); renderIncidentHistory(); renderCalendar();
     $("last-updated").textContent="Actualizado "+new Intl.DateTimeFormat("es-ES",{hour:"2-digit",minute:"2-digit"}).format(new Date());
   }
   $("monthly-credits-form").addEventListener("submit",async(event)=>{
