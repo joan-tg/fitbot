@@ -51,10 +51,6 @@ class AimHarderClient:
         except requests.RequestException as error:
             raise AimHarderUnavailable("AimHarder login request failed") from error
 
-        if response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
-            raise AimHarderUnavailable(
-                f"AimHarder login returned HTTP {response.status_code}"
-            )
         if response.status_code != HTTPStatus.OK:
             try:
                 message = response.json().get("error", {}).get("message", "")
@@ -64,7 +60,17 @@ class AimHarderClient:
                 raise TooManyWrongAttempts
             if IncorrectCredentials.key_phrase in message:
                 raise IncorrectCredentials
-            response.raise_for_status()
+            # Login failures are always before the booking POST. An unknown 401
+            # must not repeatedly try potentially invalid credentials.
+            if response.status_code == HTTPStatus.UNAUTHORIZED:
+                raise IncorrectCredentials
+            if response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                raise TooManyWrongAttempts
+            # Other HTTP failures can retry safely without risk of duplicate
+            # bookings; leaking HTTPError would mark the outcome uncertain.
+            raise AimHarderUnavailable(
+                f"AimHarder login returned HTTP {response.status_code}"
+            )
         logger.info("Logged successfully")
         return session
 
