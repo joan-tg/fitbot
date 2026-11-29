@@ -92,6 +92,16 @@
 @media(max-width:680px){.monthly-credit-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Everyday booking view: keep credit summary, booking form and future calendar. */
+.health-strip{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 13px;margin:0 0 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:11px;color:var(--muted)}
+.health-strip strong{font-size:11px;color:var(--text)}
+.health-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--amber)}
+.health-strip[data-state="healthy"] .health-dot{background:var(--mint);box-shadow:0 0 8px #8ce2c088}
+.health-strip[data-state="delayed"]{border-color:#80513e}
+.health-strip[data-state="delayed"] .health-dot{background:var(--red)}
+.health-strip[data-state="preview"] .health-dot{background:#7f91a8}
+.health-separator{color:#64758b}
+#dashboard[data-view="simple"] .health-strip{padding:7px 11px;margin-bottom:11px}
+@media(max-width:560px){.health-strip{gap:4px 8px}.health-strip #health-next{flex-basis:100%;padding-left:18px}.health-separator{display:none}}
 .welcome-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .view-toggle{padding:12px 15px;white-space:nowrap}
 #dashboard[data-view="simple"] .stats-grid,

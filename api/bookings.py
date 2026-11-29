@@ -50,6 +50,19 @@ def _authorized(handler):
     return hmac.compare_digest(supplied[7:], expected)
 
 
+def _monitor_health(redis, now=None):
+    """Read-only monitoring status; a fresh heartbeat does not prove email delivery."""
+    now = now or datetime.now(timezone.utc)
+    last = redis.last_reconciliation() if hasattr(redis, "last_reconciliation") else None
+    if last is None:
+        return {"state": "unknown", "last_reconciliation": None}
+    age = (now - last.astimezone(timezone.utc)).total_seconds()
+    return {
+        "state": "healthy" if -60 <= age <= 20 * 60 else "delayed",
+        "last_reconciliation": last.isoformat(),
+    }
+
+
 def _next_month_first_day(value):
     if value.month == 12:
         return date(value.year + 1, 1, 1)
@@ -618,7 +631,9 @@ class handler(BaseHTTPRequestHandler):
             return _respond(self, 400, {"error": "limit must be between 1 and 100"})
 
         try:
-            records = UpstashRedis().list_bookings(limit=limit)
+            redis = UpstashRedis()
+            records = redis.list_bookings(limit=limit)
+            monitor = _monitor_health(redis)
             fields = (
                 "id",
                 "person_id",
@@ -647,6 +662,7 @@ class handler(BaseHTTPRequestHandler):
                 {
                     "count": len(bookings),
                     "bookings": bookings,
+                    "monitor": monitor,
                     "environment": os.environ.get("VERCEL_ENV"),
                     "booking_mode": (
                         "read_only"

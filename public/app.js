@@ -2,7 +2,7 @@
   "use strict";
   const API = { bookings: "/api/bookings?limit=100", results: "/api/results?limit=100", sync: "/api/sync", credits: "/api/monthly_credits", liveCredits: "/api/monthly_credits?source=live" };
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
+  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
   const personName = (id) => id === "person_1" ? "Joan" : id === "person_2" ? "Paula" : id || "—";
   const statusName = (status) => ({
     scheduled:"Programada", pending_schedule:"Pendiente", scheduling:"Programando",
@@ -170,6 +170,24 @@
     $("stat-errors").textContent=errors;
     document.querySelector('[data-stat="incidents"]').dataset.empty=String(errors===0);
   }
+  function renderHealth() {
+    const el=$("health-strip");
+    const last=state.monitor?.last_reconciliation;
+    const lastMs=last ? Date.parse(last) : NaN;
+    const age=Date.now()-lastMs;
+    const healthy=state.monitor?.state==="healthy" && Number.isFinite(age) && age>=-60000 && age<=20*60000;
+    const preview=state.environment==="preview";
+    const simulation=state.bookingMode!=="live";
+    el.dataset.state=preview?"preview":simulation?"unknown":healthy?"healthy":last?"delayed":"unknown";
+    $("health-status").textContent=preview?"Preview · solo lectura":simulation?"Vigilancia sin verificar":healthy?"Vigilancia al día":last?"Vigilancia retrasada":"Sin datos de vigilancia";
+    $("health-last").textContent="Última comprobación: "+(Number.isFinite(lastMs)?dateTime(last):"sin registros");
+    const next=state.bookings.filter(b=>["scheduled","pending_schedule","scheduling"].includes(b.status) && Number.isFinite(Date.parse(b.opens_at)) && Date.parse(b.opens_at)>Date.now())
+      .sort((a,b)=>Date.parse(a.opens_at)-Date.parse(b.opens_at))[0];
+    $("health-next").textContent=next
+      ? "Próxima reserva automática: "+dateTime(next.opens_at)+" · "+personName(next.person_id)
+      : "Sin reservas automáticas pendientes";
+  }
+  setInterval(()=>{ if(!$('dashboard').hidden) renderHealth(); },60000);
   const quotaPolicy = {
     countedStatuses: new Set(["scheduled","processing","booking_confirmed","already_booked"]),
     uncertainStatuses: new Set(["outcome_unconfirmed"]),
@@ -495,6 +513,7 @@
       request(API.liveCredits).catch(()=>null)
     ]);
     state.bookings=bookingData.bookings||[];
+    state.monitor=bookingData.monitor||null;
     state.environment=bookingData.environment||state.environment;
     state.bookingMode=bookingData.booking_mode||state.bookingMode;
     renderMode();
@@ -502,7 +521,7 @@
     state.monthlyCredits=creditsData;
     state.liveCredits=liveCreditsData;
     state.monthlyCreditsReadOnly=creditsData?.read_only===true;
-    renderStats(); renderQuotaWarnings(); renderBookings(); renderActivity(); renderCalendar();
+    renderStats(); renderHealth(); renderQuotaWarnings(); renderBookings(); renderActivity(); renderCalendar();
     $("last-updated").textContent="Actualizado "+new Intl.DateTimeFormat("es-ES",{hour:"2-digit",minute:"2-digit"}).format(new Date());
   }
   $("monthly-credits-form").addEventListener("submit",async(event)=>{
