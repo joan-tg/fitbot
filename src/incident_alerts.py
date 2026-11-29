@@ -68,6 +68,10 @@ def _eligible(record, now):
         hours=24
     ):
         return False
+    # Allow the next bounded reconciliation to clarify recent uncertain outcomes
+    # before warning the owner. Never delay other terminal failures.
+    if status == "outcome_unconfirmed" and now - updated < timedelta(minutes=2):
+        return False
     if status == "schedule_failed":
         # Do not alert on transient QStash failures while automatic recovery
         # continues. Check one hour after the latest publication opportunity.
