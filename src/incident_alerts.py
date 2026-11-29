@@ -44,6 +44,35 @@ def _send_email(alert_id, subject, body):
     response.raise_for_status()
 
 
+def send_activation_test_once(redis, dry_run=False):
+    """Explicit, one-time delivery smoke test, never a booking operation."""
+    if (
+        dry_run
+        or os.environ.get("VERCEL_ENV") != "production"
+        or os.environ.get("FITBOT_ACTIVATION_TEST") != "1"
+        or not email_configured()
+    ):
+        return "disabled"
+    alert_id = "activation_test:brevo:v1"
+    if not redis.claim_alert(alert_id):
+        return "already_sent"
+    try:
+        _send_email(
+            alert_id,
+            "[FitBot] Prueba de envío de incidencias",
+            "Este es un único correo de prueba para verificar la integración "
+            "de FitBot con Brevo. No representa una incidencia real y no "
+            "se ha realizado ninguna reserva.",
+        )
+        redis.mark_alert_sent(alert_id)
+        logger.info("FitBot Brevo activation test accepted by provider")
+        return "accepted"
+    except (requests.RequestException, KeyError, ValueError):
+        logger.exception("FitBot Brevo activation test failed")
+        redis.release_alert(alert_id)
+        return "delivery_failed"
+
+
 def _opening(record):
     try:
         value = datetime.fromisoformat(record["opens_at"])
