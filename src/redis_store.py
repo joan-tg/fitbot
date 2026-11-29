@@ -19,6 +19,9 @@ class BookingSlotConflict(ValueError):
 
 
 class UpstashRedis:
+    MONITOR_HEARTBEAT_KEY = "fitbot:monitor:reconcile_heartbeat"
+    ALERT_PREFIX = "fitbot:monitor:alert:"
+    ALERT_TTL_SECONDS = 90 * 24 * 60 * 60
     RESULTS_KEY = "fitbot:booking_results"
     RESULTS_TTL_SECONDS = 90 * 24 * 60 * 60
     RESULTS_MAX_ITEMS = 100
@@ -47,6 +50,43 @@ class UpstashRedis:
         "replacement_key_hash",
         "error_code",
     }
+
+    def mark_reconciliation_alive(self, now):
+        """Heartbeat for an independent daily watchdog, never a booking state."""
+        self._command(
+            ["SET", self.MONITOR_HEARTBEAT_KEY, now.isoformat(), "EX", 48 * 3600]
+        )
+
+    def last_reconciliation(self):
+        raw = self._command(["GET", self.MONITOR_HEARTBEAT_KEY])
+        if not isinstance(raw, str):
+            return None
+        try:
+            value = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        return value if value.tzinfo else None
+
+    def claim_alert(self, alert_id):
+        """Acquire an at-most-one-active-sender lease for one incident."""
+        key = self.ALERT_PREFIX + hashlib.sha256(alert_id.encode()).hexdigest()
+        return self._command(["SET", key, "sending", "EX", 600, "NX"]) == "OK"
+
+    def mark_alert_sent(self, alert_id):
+        key = self.ALERT_PREFIX + hashlib.sha256(alert_id.encode()).hexdigest()
+        self._command(["SET", key, "sent", "EX", self.ALERT_TTL_SECONDS])
+
+    def release_alert(self, alert_id):
+        key = self.ALERT_PREFIX + hashlib.sha256(alert_id.encode()).hexdigest()
+        self._command(
+            [
+                "EVAL",
+                "if redis.call('GET',KEYS[1]) == 'sending' then "
+                "return redis.call('DEL',KEYS[1]) end return 0",
+                1,
+                key,
+            ]
+        )
 
     @classmethod
     def booking_record_key(cls, booking_id):
