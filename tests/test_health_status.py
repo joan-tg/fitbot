@@ -24,7 +24,14 @@ def test_recent_heartbeat_is_healthy():
 
 def test_missing_and_stale_heartbeats_never_show_healthy():
     assert _monitor_health(FakeRedis(None), NOW) == {
-        "state": "unknown", "last_reconciliation": None
+        "state": "unknown",
+        "last_reconciliation": None,
     }
-    assert _monitor_health(FakeRedis(NOW - timedelta(minutes=21)), NOW)["state"] == "delayed"
-    assert _monitor_health(FakeRedis(NOW + timedelta(minutes=3)), NOW)["state"] == "delayed"
+    assert (
+        _monitor_health(FakeRedis(NOW - timedelta(minutes=21)), NOW)["state"]
+        == "delayed"
+    )
+    assert (
+        _monitor_health(FakeRedis(NOW + timedelta(minutes=3)), NOW)["state"]
+        == "delayed"
+    )

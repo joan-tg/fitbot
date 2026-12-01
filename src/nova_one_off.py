@@ -1,4 +1,5 @@
 """Single authorized Nova booking; no generic multi-centre routing."""
+
 import os
 
 import requests
@@ -21,9 +22,11 @@ def is_nova(booking):
 
 
 def valid_nova(booking):
-    return is_nova(booking) and all(
-        booking.get(key) == value for key, value in NOVA_REQUEST.items()
-    ) and booking.get("opens_at") == "2026-12-02T12:00:00+01:00"
+    return (
+        is_nova(booking)
+        and all(booking.get(key) == value for key, value in NOVA_REQUEST.items())
+        and booking.get("opens_at") == "2026-12-02T12:00:00+01:00"
+    )
 
 
 def _get(session, path, params):
@@ -47,10 +50,18 @@ def _login(session, config):
     password = os.environ.get(credentials["password_env"])
     if not email or not password:
         raise IncorrectCredentials()
-    payload = _get(session, "/login", {
-        "platform": "iOS", "version": "27.0.1", "versionApp": "20.10.9",
-        "currlang": "1", "mail": email, "pw": password,
-    })
+    payload = _get(
+        session,
+        "/login",
+        {
+            "platform": "iOS",
+            "version": "27.0.1",
+            "versionApp": "20.10.9",
+            "currlang": "1",
+            "mail": email,
+            "pw": password,
+        },
+    )
     token = payload.get("cookie")
     if payload.get("error"):
         raise IncorrectCredentials()
@@ -58,23 +69,35 @@ def _login(session, config):
         raise AimHarderUnavailable("Nova session unavailable")
     boxes = payload.get("clientBoxes")
     if not isinstance(boxes, list) or not any(
-        isinstance(box, dict) and str(box.get("id")) == str(NOVA_ID)
-        and box.get("url") == "studionovacrossfit" for box in boxes
+        isinstance(box, dict)
+        and str(box.get("id")) == str(NOVA_ID)
+        and box.get("url") == "studionovacrossfit"
+        for box in boxes
     ):
         raise AimHarderUnavailable("Nova membership unavailable")
     return token
 
 
 def _class(session, token):
-    data = _get(session, "/bookings", {
-        "box": NOVA_ID, "day": "20261205", "familyId": "",
-        "showClasesDisp": "0", "appVer": "20.10.9", "token": token,
-    })
+    data = _get(
+        session,
+        "/bookings",
+        {
+            "box": NOVA_ID,
+            "day": "20261205",
+            "familyId": "",
+            "showClasesDisp": "0",
+            "appVer": "20.10.9",
+            "token": token,
+        },
+    )
     rows = data.get("bookings")
     if not isinstance(rows, list):
         raise AimHarderUnavailable("Nova schedule unavailable")
     matches = [
-        row for row in rows if isinstance(row, dict)
+        row
+        for row in rows
+        if isinstance(row, dict)
         and str(row.get("id")) == str(SESSION_ID)
         and row.get("className") == NOVA_REQUEST["name"]
         and row.get("time") == "12:00 - 13:00"
@@ -100,10 +123,18 @@ def run_nova(config, booking, dry_run):
             return {"status": "dry_run"}
         # Exactly one POST; ambiguity is resolved by a read, never another POST.
         try:
-            response = session.post(BASE + "/book", data={
-                "token": token, "day": "20261205", "id": SESSION_ID,
-                "insist": "0", "showClasesDisp": "0",
-            }, timeout=10, allow_redirects=False)
+            response = session.post(
+                BASE + "/book",
+                data={
+                    "token": token,
+                    "day": "20261205",
+                    "id": SESSION_ID,
+                    "insist": "0",
+                    "showClasesDisp": "0",
+                },
+                timeout=10,
+                allow_redirects=False,
+            )
             result = response.json() if response.status_code == 200 else {}
         except (requests.RequestException, ValueError):
             result = {}
@@ -112,6 +143,10 @@ def run_nova(config, booking, dry_run):
                 return {"status": "booking_confirmed"}
         except AimHarderUnavailable:
             pass
-        if isinstance(result, dict) and type(result.get("bookState")) is int and result["bookState"] < 0:
+        if (
+            isinstance(result, dict)
+            and type(result.get("bookState")) is int
+            and result["bookState"] < 0
+        ):
             return {"status": "booking_failed"}
         return {"status": "booking_unconfirmed"}

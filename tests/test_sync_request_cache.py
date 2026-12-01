@@ -19,7 +19,13 @@ def test_one_login_and_one_day_lookup_per_user_inside_request():
             return [{"bookState": 1, "className": "CrossFit"}]
 
     factory = _request_cached_client_factory(Client)
-    args = dict(email="joan@example.invalid", password="test", box_id=1, box_name="box", proxy=None)
+    args = dict(
+        email="joan@example.invalid",
+        password="test",
+        box_id=1,
+        box_name="box",
+        proxy=None,
+    )
     first = factory(**args)
     second = factory(**args)
     day = datetime(2026, 12, 1, tzinfo=ZoneInfo("Europe/Madrid"))

@@ -82,17 +82,19 @@ class UpstashRedis:
         for field in ("booking_id", "person_id", "date", "time", "name", "error_code"):
             if field in details and details[field] is not None:
                 event[field] = str(details[field])[:120]
-        return self._command([
-            "EVAL",
-            "redis.call('LPUSH',KEYS[1],ARGV[1]); "
-            "redis.call('LTRIM',KEYS[1],0,ARGV[2]); "
-            "redis.call('EXPIRE',KEYS[1],ARGV[3]); return 1",
-            1,
-            self.INCIDENT_EVENTS_KEY,
-            json.dumps(event, ensure_ascii=False, separators=(",", ":")),
-            self.INCIDENT_EVENTS_MAX_ITEMS - 1,
-            self.RESULTS_TTL_SECONDS,
-        ])
+        return self._command(
+            [
+                "EVAL",
+                "redis.call('LPUSH',KEYS[1],ARGV[1]); "
+                "redis.call('LTRIM',KEYS[1],0,ARGV[2]); "
+                "redis.call('EXPIRE',KEYS[1],ARGV[3]); return 1",
+                1,
+                self.INCIDENT_EVENTS_KEY,
+                json.dumps(event, ensure_ascii=False, separators=(",", ":")),
+                self.INCIDENT_EVENTS_MAX_ITEMS - 1,
+                self.RESULTS_TTL_SECONDS,
+            ]
+        )
 
     def list_incident_events(self, limit=50):
         count = max(1, min(int(limit), self.INCIDENT_EVENTS_MAX_ITEMS))
@@ -104,10 +106,16 @@ class UpstashRedis:
 
     def claim_uncertain_verification(self, booking_id):
         """Allow just one remote status check per booking, even across cron runs."""
-        key = self.UNCERTAIN_VERIFICATION_PREFIX + self.booking_record_key(booking_id).rsplit(":", 1)[-1]
-        return self._command(
-            ["SET", key, "checked", "EX", self.BOOKINGS_TTL_SECONDS, "NX"]
-        ) == "OK"
+        key = (
+            self.UNCERTAIN_VERIFICATION_PREFIX
+            + self.booking_record_key(booking_id).rsplit(":", 1)[-1]
+        )
+        return (
+            self._command(
+                ["SET", key, "checked", "EX", self.BOOKINGS_TTL_SECONDS, "NX"]
+            )
+            == "OK"
+        )
 
     def claim_alert(self, alert_id):
         """Acquire an at-most-one-active-sender lease for one incident."""

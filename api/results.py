@@ -53,7 +53,11 @@ class handler(BaseHTTPRequestHandler):
             redis = UpstashRedis()
             results = redis.list_booking_results(limit=limit)
             incidents = redis.list_incident_events(limit=limit)
-            return _response(self, 200, {"count": len(results), "results": results, "incidents": incidents})
+            return _response(
+                self,
+                200,
+                {"count": len(results), "results": results, "incidents": incidents},
+            )
         except ValueError:
             return _response(self, 400, {"error": "Invalid limit"})
         except RedisUnavailable:

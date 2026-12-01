@@ -55,7 +55,9 @@ def _authorized(handler):
 def _monitor_health(redis, now=None):
     """Read-only monitoring status; a fresh heartbeat does not prove email delivery."""
     now = now or datetime.now(timezone.utc)
-    last = redis.last_reconciliation() if hasattr(redis, "last_reconciliation") else None
+    last = (
+        redis.last_reconciliation() if hasattr(redis, "last_reconciliation") else None
+    )
     if last is None:
         return {"state": "unknown", "last_reconciliation": None}
     age = (now - last.astimezone(timezone.utc)).total_seconds()
@@ -463,7 +465,11 @@ class handler(BaseHTTPRequestHandler):
 
             existing_nova = UpstashRedis().get_booking(old_id)
             if existing_nova and is_nova(existing_nova):
-                return _respond(self, 409, {"error": "Nova booking cannot be edited; cancel instead"})
+                return _respond(
+                    self,
+                    409,
+                    {"error": "Nova booking cannot be edited; cancel instead"},
+                )
             new_payload = {key: payload[key] for key in ALLOWED_REQUEST_FIELDS}
             idempotency_key = self.headers.get("Idempotency-Key")
             if not IDEMPOTENCY_KEY_PATTERN.fullmatch(idempotency_key or ""):

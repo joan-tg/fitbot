@@ -173,7 +173,7 @@ def _reconcile(redis, records, now, timezone, window_minutes, dry_run):
             # Publish imminent bookings first when the free-tier job hits its
             # per-run limit; old far-future records must not starve them.
             _booking_opening_timestamp(item, now),
-            _aware_timestamp(item) or datetime.min.replace(tzinfo=now.tzinfo)
+            _aware_timestamp(item) or datetime.min.replace(tzinfo=now.tzinfo),
         ),
     )
 
@@ -390,7 +390,9 @@ class handler(BaseHTTPRequestHandler):
                     )
                     counts["uncertain_verification"] = verification
                     if verification["confirmed"]:
-                        fresh = redis.list_bookings(limit=UpstashRedis.BOOKINGS_MAX_ITEMS)
+                        fresh = redis.list_bookings(
+                            limit=UpstashRedis.BOOKINGS_MAX_ITEMS
+                        )
                 except Exception:
                     logger.exception("Optional uncertain verification failed")
                 counts["incident_emails"] = send_booking_incidents(
@@ -424,7 +426,11 @@ class handler(BaseHTTPRequestHandler):
                 return _respond(
                     self,
                     200,
-                    {"status": monitor_heartbeat(UpstashRedis(), datetime.now(timezone.utc))},
+                    {
+                        "status": monitor_heartbeat(
+                            UpstashRedis(), datetime.now(timezone.utc)
+                        )
+                    },
                 )
             except RedisUnavailable:
                 logger.exception("Independent watchdog could not reach Redis")

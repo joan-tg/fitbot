@@ -37,7 +37,9 @@ def _event_payload(booking, duration_minutes=60):
     return {
         "id": event_id,
         "summary": title,
-        "location": "Studio Nova Crossfit" if booking.get("nova_one_off") is True else "Studio CrossFit",
+        "location": "Studio Nova Crossfit"
+        if booking.get("nova_one_off") is True
+        else "Studio CrossFit",
         "start": {"dateTime": start.isoformat(), "timeZone": "Europe/Madrid"},
         "end": {"dateTime": finish.isoformat(), "timeZone": "Europe/Madrid"},
         "colorId": SAGE_EVENT_COLOR,

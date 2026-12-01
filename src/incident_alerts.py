@@ -130,17 +130,20 @@ def send_booking_incidents(redis, records, now, dry_run=False):
         )
         subject = (
             f"[FitBot] Riesgo antes de la apertura: {person} · {record.get('date', '?')}"
-            if risk else f"[FitBot] Incidencia: {person} · {record.get('date', '?')}"
+            if risk
+            else f"[FitBot] Incidencia: {person} · {record.get('date', '?')}"
         )
         description = (
             "La apertura está a menos de 15 minutos y la publicación en QStash "
             "aún no consta como completada. FitBot seguirá intentando recuperarla "
             "automáticamente; revisa la programación en la app."
-            if risk else ALERTABLE[status]
+            if risk
+            else ALERTABLE[status]
         )
         advice = (
             "No reprogrames a ciegas: comprueba el estado antes de actuar."
-            if risk else "Comprueba AimHarder antes de volver a intentar una reserva."
+            if risk
+            else "Comprueba AimHarder antes de volver a intentar una reserva."
         )
         body = (
             f"{description}\n\n"
@@ -156,7 +159,9 @@ def send_booking_incidents(redis, records, now, dry_run=False):
             _send_email(alert_id, subject, body)
             redis.mark_alert_sent(alert_id)
             _remember_alert(
-                redis, "booking", status,
+                redis,
+                "booking",
+                status,
                 booking_id=booking_id,
                 person_id=record.get("person_id"),
                 date=record.get("date"),

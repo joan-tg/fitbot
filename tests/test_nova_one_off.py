@@ -1,4 +1,5 @@
 """Regression tests for the narrowly scoped Nova booking."""
+
 from unittest.mock import MagicMock, patch
 
 import nova_one_off as nova

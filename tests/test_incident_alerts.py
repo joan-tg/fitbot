@@ -134,7 +134,9 @@ def test_temporary_schedule_failure_waits_before_alert(monkeypatch):
     assert sent == []
 
 
-@pytest.mark.parametrize("status", ["pending_schedule", "scheduling", "schedule_failed"])
+@pytest.mark.parametrize(
+    "status", ["pending_schedule", "scheduling", "schedule_failed"]
+)
 def test_imminent_unpublished_booking_alerts_once_without_aimharder(
     monkeypatch, status
 ):
@@ -168,9 +170,9 @@ def test_preopening_warning_avoids_false_alarms_and_old_records(monkeypatch):
     already_open["updated_at"] = (NOW - timedelta(minutes=5)).isoformat()
     confirmed = record("scheduled", opening=NOW + timedelta(minutes=5))
     confirmed["updated_at"] = (NOW - timedelta(minutes=5)).isoformat()
-    assert send_booking_incidents(
-        redis, [far, recent, already_open, confirmed], NOW
-    ) == 0
+    assert (
+        send_booking_incidents(redis, [far, recent, already_open, confirmed], NOW) == 0
+    )
 
 
 def test_historical_incident_never_triggers_old_email(monkeypatch):

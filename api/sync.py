@@ -40,7 +40,13 @@ def _request_cached_client_factory(client_factory):
             return self.days[key]
 
     def create(**kwargs):
-        identity = (kwargs["email"], kwargs["password"], kwargs["box_id"], kwargs["box_name"], kwargs.get("proxy"))
+        identity = (
+            kwargs["email"],
+            kwargs["password"],
+            kwargs["box_id"],
+            kwargs["box_name"],
+            kwargs.get("proxy"),
+        )
         if identity not in sessions:
             sessions[identity] = CachedClient(client_factory(**kwargs))
         return sessions[identity]
@@ -490,8 +496,11 @@ class handler(BaseHTTPRequestHandler):
             # Preview may share Production Redis on the free Upstash tier.
             # It can inspect bookings and AimHarder, but must never write to Redis.
             result = _check_confirmed_bookings(
-                config, records, now, client_factory=cached_client_factory,
-                booking_store=None if is_preview else store
+                config,
+                records,
+                now,
+                client_factory=cached_client_factory,
+                booking_store=None if is_preview else store,
             )
             discovery = _discover_external_bookings(
                 config,
