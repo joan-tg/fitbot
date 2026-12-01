@@ -466,6 +466,100 @@ def _discover_external_bookings(
     }
 
 
+
+def _nova_diagnostic(config):
+    """Temporary read-only discovery, restricted to Joan and Preview."""
+    import requests
+
+    from constants import LOGIN_ENDPOINT
+
+    credentials = config["members"]["person_1"]["aimharder_credentials"]
+    email = os.environ.get(credentials["email_env"])
+    password = os.environ.get(credentials["password_env"])
+    if not email or not password:
+        return {"status": "credentials_unavailable", "centres": []}
+
+    def candidates(payload):
+        found = set()
+
+        def walk(node, depth=0):
+            if depth > 12:
+                return
+            if isinstance(node, dict):
+                normalized = {
+                    str(key).lower().replace("_", ""): value
+                    for key, value in node.items()
+                }
+                labels = [
+                    value
+                    for key, value in normalized.items()
+                    if key in {
+                        "name", "boxname", "gymname", "centername", "centrename",
+                        "slug", "subdomain", "url", "domain", "box", "title",
+                    }
+                    and isinstance(value, str)
+                ]
+                if any(
+                    "studionova" in "".join(c for c in label.lower() if c.isalnum())
+                    for label in labels
+                ):
+                    for key in ("boxid", "gymid", "centerid", "centreid", "id"):
+                        value = normalized.get(key)
+                        if type(value) is int or (
+                            isinstance(value, str) and value.isascii() and value.isdigit()
+                        ):
+                            if 0 < int(value) < 1000000000:
+                                found.add(int(value))
+                for value in node.values():
+                    if isinstance(value, (dict, list)):
+                        walk(value, depth + 1)
+            elif isinstance(node, list):
+                for value in node[:1000]:
+                    walk(value, depth + 1)
+
+        walk(payload)
+        return found
+
+    with requests.Session() as session:
+        proxy = os.environ.get("PROXY")
+        if proxy:
+            session.proxies = {"https": proxy}
+        try:
+            response = session.post(
+                LOGIN_ENDPOINT,
+                json={"username": email, "password": password, "iniframe": 0},
+                timeout=10,
+                allow_redirects=False,
+            )
+            if response.status_code != 200:
+                return {"status": "login_failed", "http_status": response.status_code}
+            ids = candidates(response.json())
+        except (requests.RequestException, ValueError):
+            return {"status": "login_response_unavailable", "centres": []}
+        # Test the known Nova host without guessing IDs or issuing a booking POST.
+        try:
+            lookup = session.get(
+                "https://studionovacrossfit.aimharder.com/api/bookings",
+                params={"day": "20261205"},
+                timeout=10,
+                allow_redirects=False,
+            )
+            if lookup.status_code == 200:
+                try:
+                    ids.update(candidates(lookup.json()))
+                except ValueError:
+                    pass
+        except requests.RequestException:
+            pass
+    return {
+        "status": "candidate_found" if ids else "not_found",
+        "centres": [
+            {"name": "Studio Nova Crossfit", "box_id_candidate": value}
+            for value in sorted(ids)
+        ],
+    }
+
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not _authorized(self):
@@ -479,6 +573,10 @@ class handler(BaseHTTPRequestHandler):
 
         try:
             config = load_config(ROOT / "reservas.json")
+            if self.path.split("?", 1)[-1] == "nova_diagnostic=1":
+                if os.environ.get("VERCEL_ENV") != "preview":
+                    return _respond(self, 403, {"error": "Preview only"})
+                return _respond(self, 200, _nova_diagnostic(config))
             timezone = ZoneInfo(config.get("timezone", "Europe/Madrid"))
             now = datetime.now(timezone)
             store = UpstashRedis()
