@@ -23,6 +23,8 @@ def verify_uncertain_bookings(redis, records, config, now, dry_run=False, client
     tz = ZoneInfo(config.get("timezone", "Europe/Madrid"))
     candidates = []
     for record in records:
+        if record.get("nova_one_off") is True:
+            continue
         if record.get("status") != "outcome_unconfirmed":
             continue
         if record.get("person_id") not in config.get("members", {}):
