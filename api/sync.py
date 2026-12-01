@@ -93,6 +93,8 @@ def _check_confirmed_bookings(
     timezone = ZoneInfo(config.get("timezone", "Europe/Madrid"))
     grouped = defaultdict(list)
     for record in records:
+        if record.get("nova_one_off") is True:
+            continue
         if record.get("status") not in CONFIRMED_STATUSES:
             continue
         if record.get("person_id") not in config.get("members", {}):
