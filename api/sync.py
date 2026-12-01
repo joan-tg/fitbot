@@ -479,46 +479,70 @@ def _nova_diagnostic(config):
     if not email or not password:
         return {"status": "credentials_unavailable", "centres": []}
 
-    def candidates(payload):
+    def inspect_payload(payload):
+        # Never return arbitrary values or keys: only known centre-related
+        # fields, numeric candidates and structural counters.
         found = set()
+        centre_ids = set()
+        fields = set()
+        allowed = {
+            "box", "boxes", "boxid", "boxname", "boxids", "gym", "gyms",
+            "gymid", "gymname", "center", "centers", "centerid", "centername",
+            "centre", "centres", "centreid", "centrename", "club", "clubs",
+            "clubid", "clubname", "idbox", "idgym", "idcenter", "idcentre",
+            "slug", "subdomain", "domain", "url", "name", "id",
+            "bookings", "data", "user", "profile", "memberships",
+        }
+        id_keys = {
+            "boxid", "gymid", "centerid", "centreid", "clubid",
+            "idbox", "idgym", "idcenter", "idcentre",
+        }
 
-        def walk(node, depth=0):
+        def numeric(value):
+            if type(value) is int or (
+                isinstance(value, str) and value.isascii()
+                and value.isdigit() and len(value) <= 9
+            ):
+                if 0 < int(value) < 1000000000:
+                    return int(value)
+            return None
+
+        def walk(node, depth=0, centre_context=False):
             if depth > 12:
                 return
             if isinstance(node, dict):
                 normalized = {
-                    str(key).lower().replace("_", ""): value
+                    str(key).lower().replace("_", "").replace("-", ""): value
                     for key, value in node.items()
                 }
+                fields.update(set(normalized) & allowed)
                 labels = [
-                    value
-                    for key, value in normalized.items()
-                    if key in {
-                        "name", "boxname", "gymname", "centername", "centrename",
-                        "slug", "subdomain", "url", "domain", "box", "title",
-                    }
-                    and isinstance(value, str)
+                    value for value in node.values()
+                    if isinstance(value, str) and len(value) <= 250
                 ]
-                if any(
+                nova = any(
                     "studionova" in "".join(c for c in label.lower() if c.isalnum())
                     for label in labels
-                ):
-                    for key in ("boxid", "gymid", "centerid", "centreid", "id"):
-                        value = normalized.get(key)
-                        if type(value) is int or (
-                            isinstance(value, str) and value.isascii() and value.isdigit()
-                        ):
-                            if 0 < int(value) < 1000000000:
-                                found.add(int(value))
-                for value in node.values():
+                )
+                for key, value in normalized.items():
+                    number = numeric(value) if key in id_keys or (
+                        key == "id" and (nova or centre_context)
+                    ) or key in {"box", "gym", "center", "centre", "club"} else None
+                    if number is not None:
+                        centre_ids.add(number)
+                        if nova:
+                            found.add(number)
                     if isinstance(value, (dict, list)):
-                        walk(value, depth + 1)
+                        walk(value, depth + 1, key in {
+                            "box", "boxes", "gym", "gyms", "center", "centers",
+                            "centre", "centres", "club", "clubs",
+                        })
             elif isinstance(node, list):
                 for value in node[:1000]:
-                    walk(value, depth + 1)
+                    walk(value, depth + 1, centre_context)
 
         walk(payload)
-        return found
+        return found, centre_ids, fields
 
     with requests.Session() as session:
         proxy = os.environ.get("PROXY")
@@ -533,9 +557,12 @@ def _nova_diagnostic(config):
             )
             if response.status_code != 200:
                 return {"status": "login_failed", "http_status": response.status_code}
-            ids = candidates(response.json())
+            ids, centre_ids, login_fields = inspect_payload(response.json())
         except (requests.RequestException, ValueError):
             return {"status": "login_response_unavailable", "centres": []}
+        lookup_status = None
+        lookup_fields = set()
+        class_matches = 0
         # Test the known Nova host without guessing IDs or issuing a booking POST.
         try:
             lookup = session.get(
@@ -544,15 +571,33 @@ def _nova_diagnostic(config):
                 timeout=10,
                 allow_redirects=False,
             )
+            lookup_status = lookup.status_code
             if lookup.status_code == 200:
                 try:
-                    ids.update(candidates(lookup.json()))
+                    payload = lookup.json()
+                    extra, other_ids, lookup_fields = inspect_payload(payload)
+                    ids.update(extra)
+                    centre_ids.update(other_ids)
+                    if isinstance(payload, dict) and isinstance(payload.get("bookings"), list):
+                        class_matches = sum(
+                            1 for item in payload["bookings"]
+                            if isinstance(item, dict)
+                            and str(item.get("timeid", "")).split("_", 1)[0] == "1200"
+                            and str(item.get("className", "")).strip().casefold()
+                            == "strength conditioning"
+                        )
                 except ValueError:
                     pass
         except requests.RequestException:
             pass
     return {
         "status": "candidate_found" if ids else "not_found",
+        "version": 2,
+        "login_fields": sorted(login_fields),
+        "nova_http_status": lookup_status,
+        "nova_fields": sorted(lookup_fields),
+        "matching_classes": class_matches,
+        "centre_id_candidates": sorted(centre_ids)[:30],
         "centres": [
             {"name": "Studio Nova Crossfit", "box_id_candidate": value}
             for value in sorted(ids)
