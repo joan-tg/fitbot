@@ -468,241 +468,100 @@ def _discover_external_bookings(
 
 
 def _nova_diagnostic(config):
-    """Temporary read-only discovery, restricted to Joan and Preview."""
+    """Explicit, Preview-only mobile API discovery for Joan."""
     import requests
-
-    from constants import LOGIN_ENDPOINT
 
     credentials = config["members"]["person_1"]["aimharder_credentials"]
     email = os.environ.get(credentials["email_env"])
     password = os.environ.get(credentials["password_env"])
     if not email or not password:
-        return {"status": "credentials_unavailable", "centres": []}
+        return {"version": 7, "status": "credentials_unavailable"}
+    base = "https://aimharder.com/aplic/apiExternal"
 
-    def inspect_payload(payload):
-        # Never return arbitrary values or keys: only known centre-related
-        # fields, numeric candidates and structural counters.
-        found = set()
-        centre_ids = set()
-        fields = set()
-        allowed = {
-            "box", "boxes", "boxid", "boxname", "boxids", "gym", "gyms",
-            "gymid", "gymname", "center", "centers", "centerid", "centername",
-            "centre", "centres", "centreid", "centrename", "club", "clubs",
-            "clubid", "clubname", "idbox", "idgym", "idcenter", "idcentre",
-            "slug", "subdomain", "domain", "url", "name", "id",
-            "bookings", "data", "user", "profile", "memberships",
-        }
-        id_keys = {
-            "boxid", "gymid", "centerid", "centreid", "clubid",
-            "idbox", "idgym", "idcenter", "idcentre",
-        }
+    def numeric(value):
+        if type(value) is int and 0 < value < 1000000000:
+            return value
+        if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 9:
+            return int(value) or None
+        return None
 
-        def numeric(value):
-            if type(value) is int or (
-                isinstance(value, str) and value.isascii()
-                and value.isdigit() and len(value) <= 9
-            ):
-                if 0 < int(value) < 1000000000:
-                    return int(value)
+    def known_slug(value):
+        if not isinstance(value, str):
             return None
+        slug = value.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com").removesuffix(".aimharder.es")
+        return slug if slug and len(slug) <= 80 and all(c.isascii() and (c.isalnum() or c in "-_") for c in slug) else None
 
-        def walk(node, depth=0, centre_context=False):
-            if depth > 12:
-                return
-            if isinstance(node, dict):
-                normalized = {
-                    str(key).lower().replace("_", "").replace("-", ""): value
-                    for key, value in node.items()
-                }
-                fields.update(set(normalized) & allowed)
-                labels = [
-                    value for value in node.values()
-                    if isinstance(value, str) and len(value) <= 250
-                ]
-                nova = any(
-                    "studionova" in "".join(c for c in label.lower() if c.isalnum())
-                    for label in labels
-                )
-                for key, value in normalized.items():
-                    number = numeric(value) if key in id_keys or (
-                        key == "id" and (nova or centre_context)
-                    ) or key in {"box", "gym", "center", "centre", "club"} else None
-                    if number is not None:
-                        centre_ids.add(number)
-                        if nova:
-                            found.add(number)
-                    if isinstance(value, (dict, list)):
-                        walk(value, depth + 1, key in {
-                            "box", "boxes", "gym", "gyms", "center", "centers",
-                            "centre", "centres", "club", "clubs",
-                        })
-            elif isinstance(node, list):
-                for value in node[:1000]:
-                    walk(value, depth + 1, centre_context)
-
-        walk(payload)
-        return found, centre_ids, fields
-
-    centre_shapes = []
-
-    def describe_centres(node, depth=0):
-        if depth > 12:
-            return
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if str(key).lower() in {"centre", "gym"}:
-                    entry = {"field": str(key).lower(), "type": type(value).__name__}
-                    if isinstance(value, dict):
-                        entry["known_fields"] = sorted(
-                            str(k) for k in value
-                            if str(k).lower() in {
-                                "id", "name", "box", "boxid", "centre", "gym",
-                                "idcentre", "idgym", "idbox", "slug", "url",
-                            }
-                        )
-                        for k, v in value.items():
-                            if str(k).lower() in {"id", "boxid", "idcentre", "idgym", "idbox"}:
-                                if isinstance(v, (int, str)) and str(v).isascii() and str(v).isdigit() and len(str(v)) <= 9:
-                                    entry["numeric_id"] = int(v)
-                            if str(k).lower() == "name" and isinstance(v, str):
-                                normalized = "".join(c for c in v.lower() if c.isalnum())
-                                if "studionova" in normalized:
-                                    entry["known_name"] = "Studio Nova"
-                                elif "studiocrossfit" in normalized:
-                                    entry["known_name"] = "Studio CrossFit"
-                    elif isinstance(value, str):
-                        normalized = "".join(c for c in value.lower() if c.isalnum())
-                        if "studionova" in normalized:
-                            entry["known_name"] = "Studio Nova"
-                        elif "studiocrossfit" in normalized:
-                            entry["known_name"] = "Studio CrossFit"
-                        entry["length"] = len(value)
-                    elif isinstance(value, list):
-                        entry["count"] = len(value)
-                    centre_shapes.append(entry)
-                if isinstance(value, (dict, list)):
-                    describe_centres(value, depth + 1)
-        elif isinstance(node, list):
-            for value in node[:1000]:
-                describe_centres(value, depth + 1)
-
+    result = {"version": 7, "status": "not_found", "mobile_centres": [], "upcoming_checks": []}
     with requests.Session() as session:
-        proxy = os.environ.get("PROXY")
-        if proxy:
-            session.proxies = {"https": proxy}
+        # The mobile login contract puts credentials in HTTPS query parameters.
+        # Do not use a proxy, redirects, raw response logging or exception logging.
+        session.trust_env = False
+        session.headers["Accept"] = "application/json, text/plain, */*"
         try:
-            response = session.post(
-                LOGIN_ENDPOINT,
-                json={"username": email, "password": password, "iniframe": 0},
-                timeout=10,
-                allow_redirects=False,
+            response = session.get(
+                base + "/login",
+                params={"platform": "iOS", "version": "27.0.1", "versionApp": "20.10.9", "currlang": "1", "mail": email, "pw": password},
+                timeout=12, allow_redirects=False,
             )
+            result["login_http_status"] = response.status_code
             if response.status_code != 200:
-                return {"status": "login_failed", "http_status": response.status_code}
-            login_payload = response.json()
-            ids, centre_ids, login_fields = inspect_payload(login_payload)
-            describe_centres(login_payload)
-            data = login_payload.get("data") or {}
-            user_data = data.get("userData") or {}
-            roles = user_data.get("roles") or []
-            verified_roles = []
-            for role in roles:
-                if not isinstance(role, dict):
+                return result
+            payload = response.json()
+            if not isinstance(payload, dict):
+                return result
+            token = payload.get("cookie")
+            if not isinstance(token, str) or not token or payload.get("error"):
+                result["status"] = "mobile_login_not_verified"
+                return result
+            boxes = payload.get("clientBoxes") or []
+            if not isinstance(boxes, list):
+                boxes = []
+            nova_ids = set()
+            for box in boxes[:30]:
+                if not isinstance(box, dict):
                     continue
-                raw_id = role.get("boid")
-                raw_url = role.get("centre_url")
-                if not isinstance(raw_url, str):
+                box_id = numeric(box.get("id"))
+                slug = known_slug(box.get("url"))
+                name = box.get("name")
+                nova = any(isinstance(v, str) and "studionova" in "".join(c for c in v.lower() if c.isalnum()) for v in (name, slug))
+                if box_id:
+                    result["mobile_centres"].append({"box_id": box_id, "slug": slug, "is_nova": nova})
+                    if nova:
+                        nova_ids.add(box_id)
+            for box_id in list(dict.fromkeys([9507, *sorted(nova_ids)]))[:3]:
+                check = {"queried_box": box_id}
+                result["upcoming_checks"].append(check)
+                upcoming = session.get(base + "/nextBookings", params={"box": box_id, "token": token}, timeout=10, allow_redirects=False)
+                check["http_status"] = upcoming.status_code
+                if upcoming.status_code != 200:
                     continue
-                slug = raw_url.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com")
-                if not slug or len(slug) > 80 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in slug):
+                data = upcoming.json()
+                rows = data.get("nextClasses", []) if isinstance(data, dict) else []
+                if not isinstance(rows, list):
                     continue
-                if isinstance(raw_id, (int, str)) and str(raw_id).isascii() and str(raw_id).isdigit() and len(str(raw_id)) <= 9:
-                    box_id = int(raw_id)
-                    verified_roles.append({"box_name": slug, "box_id": box_id})
-                    if slug == "studionovacrossfit":
-                        ids.add(box_id)
-            
-        except (requests.RequestException, ValueError):
-            return {"status": "login_response_unavailable", "centres": []}
-        linked = {}
-        try:
-            primary = session.get(
-                "https://studiocrossfit.aimharder.com/api/bookings",
-                params={"box": 9507, "day": "20261205"},
-                timeout=10,
-                allow_redirects=False,
-            )
-            linked["http_status"] = primary.status_code
-            if primary.status_code == 200:
-                payload = primary.json()
-                extra, other_ids, fields = inspect_payload(payload)
-                ids.update(extra)
-                linked["centre_id_candidates"] = sorted(other_ids)[:30]
-                linked["fields"] = sorted(fields)
-                if isinstance(payload, dict):
-                    # Only expose known schema keys, never arbitrary values.
-                    linked["structure"] = {
-                        key: type(value).__name__
-                        for key, value in payload.items()
-                        if key in {"bookings", "boxes", "centres", "centers", "gyms", "locations", "rooms", "spaces", "data", "clubs", "relatedBoxes", "linkedBoxes"}
-                    }
-                    linked["class_count"] = len(payload.get("bookings", [])) if isinstance(payload.get("bookings"), list) else None
-        except (requests.RequestException, ValueError):
-            linked["status"] = "unavailable"
-        lookup_status = None
-        lookup_kind = "unavailable"
-        lookup_size = 0
-        lookup_fields = set()
-        class_matches = 0
-        # Test the known Nova host without guessing IDs or issuing a booking POST.
-        try:
-            lookup = session.get(
-                "https://studionovacrossfit.aimharder.com/api/bookings",
-                params={"day": "20261205", **({"box": next(iter(ids))} if len(ids) == 1 else {})},
-                timeout=10,
-                allow_redirects=False,
-            )
-            lookup_status = lookup.status_code
-            lookup_size = len(lookup.content)
-            lookup_kind = "json" if "json" in lookup.headers.get("Content-Type", "").lower() else "other"
-            if lookup.status_code == 200:
-                try:
-                    payload = lookup.json()
-                    extra, other_ids, lookup_fields = inspect_payload(payload)
-                    ids.update(extra)
-                    centre_ids.update(other_ids)
-                    if isinstance(payload, dict) and isinstance(payload.get("bookings"), list):
-                        class_matches = sum(
-                            1 for item in payload["bookings"]
-                            if isinstance(item, dict)
-                            and str(item.get("timeid", "")).split("_", 1)[0] == "1200"
-                            and str(item.get("className", "")).strip().casefold()
-                            == "strength conditioning"
-                        )
-                except ValueError:
-                    pass
-        except requests.RequestException:
-            pass
-    return {
-        "status": "candidate_found" if ids else "not_found",
-        "version": 6,
-        "primary_calendar": linked,
-        "role_count": len(roles),
-        "verified_roles": verified_roles,
-        "centre_shapes": centre_shapes[:20],
-        "nova_response_kind": lookup_kind,
-        "nova_response_size": lookup_size,
-        "login_fields": sorted(login_fields),
-        "nova_http_status": lookup_status,
-        "nova_fields": sorted(lookup_fields),
-        "matching_classes": class_matches,
-        "centre_id_candidates": sorted(centre_ids)[:30],
-        "centres": [
-            {"name": "Studio Nova Crossfit", "box_id_candidate": value}
-            for value in sorted(ids)
-        ],
-    }
+                check["count"] = len(rows)
+                check["matches"] = []
+                for row in rows[:100]:
+                    if not isinstance(row, dict):
+                        continue
+                    strings = [str(v).lower() for v in row.values() if isinstance(v, (str, int))]
+                    if not any("strength conditioning" in v for v in strings):
+                        continue
+                    if not any("20261204" in v or "2026-12-04" in v or "04/12/2026" in v or "4 de diciembre" in v for v in strings):
+                        continue
+                    match = {}
+                    for key, value in row.items():
+                        k = str(key).lower().replace("_", "")
+                        if k in {"boid", "box", "boxid", "gymid", "centreid", "centerid", "idbox"} and numeric(value):
+                            match[k] = numeric(value)
+                        if k in {"centreurl", "boxurl", "gymurl"} and known_slug(value):
+                            match[k] = known_slug(value)
+                    match["is_nova_named"] = any("studionova" in "".join(c for c in v if c.isalnum()) for v in strings)
+                    check["matches"].append(match)
+            result["status"] = "candidate_found" if nova_ids else "not_found"
+        except (requests.RequestException, ValueError, TypeError):
+            result["status"] = "request_unavailable"
+    return result
 
 
 class handler(BaseHTTPRequestHandler):
