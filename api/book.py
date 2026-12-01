@@ -32,6 +32,8 @@ from exceptions import (  # noqa: E402
 )
 from redis_store import RedisUnavailable, UpstashRedis  # noqa: E402
 
+from nova_one_off import is_nova, run_nova  # noqa: E402
+
 logger = logging.getLogger("fitbot.vercel")
 INTEGRATION_TEST_NAME = "FITBOT_QSTASH_REDIS_INTEGRATION_TEST"
 LIVE_LOCK_TTL = 45 * 24 * 60 * 60
@@ -384,7 +386,11 @@ class handler(BaseHTTPRequestHandler):
         run_config["bookings"] = [booking]
         run_config["dry_run"] = dry_run
         try:
-            result = run(run_config, now=now, force_dry_run=dry_run)
+            result = (
+                run_nova(config, booking, dry_run)
+                if is_nova(booking)
+                else run(run_config, now=now, force_dry_run=dry_run)
+            )
         except IncorrectCredentials:
             outcome = "incorrect_credentials"
             set_status("booking_failed", outcome)

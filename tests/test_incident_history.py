@@ -12,15 +12,23 @@ class FakeRedis(UpstashRedis):
     def _command(self, command):
         self.commands.append(command)
         if command[0] == "LRANGE":
-            return [json.dumps({"kind": "watchdog", "status": "qstash_reconciliation_stopped"})]
+            return [
+                json.dumps(
+                    {"kind": "watchdog", "status": "qstash_reconciliation_stopped"}
+                )
+            ]
         return 1
 
 
 def test_incident_history_is_bounded_and_does_not_store_credentials():
     store = FakeRedis()
     store.record_incident_event(
-        "booking", "booking_failed", booking_id="a" * 32,
-        person_id="person_1", name="Metcon", password="must-not-be-saved",
+        "booking",
+        "booking_failed",
+        booking_id="a" * 32,
+        person_id="person_1",
+        name="Metcon",
+        password="must-not-be-saved",
     )
     command = store.commands[0]
     assert command[0] == "EVAL"
