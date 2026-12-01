@@ -153,6 +153,11 @@
   async function connect(token) {
     if(state.token!==token){state.liveCredits=null;state.liveCreditsFetchedAt=0;}
     state.token=token;
+    if(new URLSearchParams(location.search).get("nova_diagnostic")==="1"){
+      const result=await request("/api/sync?nova_diagnostic=1");
+      $("auth-error").textContent="Diagnóstico Nova: "+JSON.stringify(result);
+      return;
+    }
     const sessionInfo=await request("/api/bookings?limit=1");
     state.environment=sessionInfo.environment||"";
     state.bookingMode=sessionInfo.booking_mode||"unknown";
