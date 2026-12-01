@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from redis_store import BookingSlotConflict, RedisUnavailable, UpstashRedis  # noqa: E402
 from scheduled import load_config  # noqa: E402
 
+from nova_one_off import NOVA_REQUEST, is_nova  # noqa: E402
+
 logger = logging.getLogger("fitbot.bookings")
 MAX_BODY_BYTES = 16_384
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
@@ -361,7 +363,19 @@ class handler(BaseHTTPRequestHandler):
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             idempotency_key = self.headers.get("Idempotency-Key")
-            booking, published = _create_booking(payload, idempotency_key)
+            if payload == {"nova_one_off": True}:
+                if os.environ.get("DRY_RUN", "true").lower() != "false":
+                    return _respond(self, 403, {"error": "Live bookings required"})
+                config = load_config(ROOT / "reservas.json")
+                prepared = _build_booking(NOVA_REQUEST, config)
+                prepared["nova_one_off"] = True
+                booking, published = _create_booking(
+                    NOVA_REQUEST, "nova-20261205-joan-1464011", prepared
+                )
+                if not is_nova(booking):
+                    return _respond(self, 409, {"error": "Unexpected booking identity"})
+            else:
+                booking, published = _create_booking(payload, idempotency_key)
             status = (
                 201
                 if published
@@ -447,6 +461,9 @@ class handler(BaseHTTPRequestHandler):
             if not UpstashRedis.BOOKING_ID_PATTERN.fullmatch(old_id):
                 raise ValueError("Invalid booking id")
 
+            existing_nova = UpstashRedis().get_booking(old_id)
+            if existing_nova and is_nova(existing_nova):
+                return _respond(self, 409, {"error": "Nova booking cannot be edited; cancel instead"})
             new_payload = {key: payload[key] for key in ALLOWED_REQUEST_FIELDS}
             idempotency_key = self.headers.get("Idempotency-Key")
             if not IDEMPOTENCY_KEY_PATTERN.fullmatch(idempotency_key or ""):
