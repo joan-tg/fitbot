@@ -625,6 +625,31 @@ def _nova_diagnostic(config):
             
         except (requests.RequestException, ValueError):
             return {"status": "login_response_unavailable", "centres": []}
+        linked = {}
+        try:
+            primary = session.get(
+                "https://studiocrossfit.aimharder.com/api/bookings",
+                params={"box": 9507, "day": "20261205"},
+                timeout=10,
+                allow_redirects=False,
+            )
+            linked["http_status"] = primary.status_code
+            if primary.status_code == 200:
+                payload = primary.json()
+                extra, other_ids, fields = inspect_payload(payload)
+                ids.update(extra)
+                linked["centre_id_candidates"] = sorted(other_ids)[:30]
+                linked["fields"] = sorted(fields)
+                if isinstance(payload, dict):
+                    # Only expose known schema keys, never arbitrary values.
+                    linked["structure"] = {
+                        key: type(value).__name__
+                        for key, value in payload.items()
+                        if key in {"bookings", "boxes", "centres", "centers", "gyms", "locations", "rooms", "spaces", "data", "clubs", "relatedBoxes", "linkedBoxes"}
+                    }
+                    linked["class_count"] = len(payload.get("bookings", [])) if isinstance(payload.get("bookings"), list) else None
+        except (requests.RequestException, ValueError):
+            linked["status"] = "unavailable"
         lookup_status = None
         lookup_kind = "unavailable"
         lookup_size = 0
@@ -661,7 +686,8 @@ def _nova_diagnostic(config):
             pass
     return {
         "status": "candidate_found" if ids else "not_found",
-        "version": 5,
+        "version": 6,
+        "primary_calendar": linked,
         "role_count": len(roles),
         "verified_roles": verified_roles,
         "centre_shapes": centre_shapes[:20],
