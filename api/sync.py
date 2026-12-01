@@ -475,7 +475,7 @@ def _nova_diagnostic(config):
     email = os.environ.get(credentials["email_env"])
     password = os.environ.get(credentials["password_env"])
     if not email or not password:
-        return {"version": 7, "status": "credentials_unavailable"}
+        return {"version": 8, "status": "credentials_unavailable"}
     base = "https://aimharder.com/aplic/apiExternal"
 
     def numeric(value):
@@ -491,7 +491,7 @@ def _nova_diagnostic(config):
         slug = value.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com").removesuffix(".aimharder.es")
         return slug if slug and len(slug) <= 80 and all(c.isascii() and (c.isalnum() or c in "-_") for c in slug) else None
 
-    result = {"version": 7, "status": "not_found", "mobile_centres": [], "upcoming_checks": []}
+    result = {"version": 8, "status": "not_found", "mobile_centres": [], "upcoming_checks": []}
     with requests.Session() as session:
         # The mobile login contract puts credentials in HTTPS query parameters.
         # Do not use a proxy, redirects, raw response logging or exception logging.
@@ -558,6 +558,33 @@ def _nova_diagnostic(config):
                             match[k] = known_slug(value)
                     match["is_nova_named"] = any("studionova" in "".join(c for c in v if c.isalnum()) for v in strings)
                     check["matches"].append(match)
+            result["saturday_schedule"] = {"status": "centre_not_verified"}
+            if nova_ids == {10419}:
+                schedule = session.get(
+                    base + "/bookings",
+                    params={"box": 10419, "day": "20261205", "familyId": "", "showClasesDisp": "0", "appVer": "20.10.9", "token": token},
+                    timeout=10, allow_redirects=False,
+                )
+                info = {"http_status": schedule.status_code, "matches": []}
+                result["saturday_schedule"] = info
+                if schedule.status_code == 200:
+                    data = schedule.json()
+                    rows = data.get("bookings", []) if isinstance(data, dict) else []
+                    if isinstance(rows, list):
+                        for row in rows:
+                            if not isinstance(row, dict):
+                                continue
+                            if str(row.get("timeid", "")).split("_", 1)[0] != "1200":
+                                continue
+                            if str(row.get("className", "")).strip().casefold() != "strength conditioning":
+                                continue
+                            info["matches"].append({
+                                "class_id": numeric(row.get("id")),
+                                "time": "12:00",
+                                "name": "Strength Conditioning",
+                                "book_state": row.get("bookState") if type(row.get("bookState")) is int else None,
+                            })
+                        info["status"] = "unique_match" if len(info["matches"]) == 1 and info["matches"][0]["class_id"] else "not_verified"
             result["status"] = "candidate_found" if nova_ids else "not_found"
         except (requests.RequestException, ValueError, TypeError):
             result["status"] = "request_unavailable"
