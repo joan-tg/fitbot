@@ -192,7 +192,7 @@
   }
   setInterval(()=>{ if(!$('dashboard').hidden) renderHealth(); },60000);
   const quotaPolicy = {
-    countedStatuses: new Set(["scheduled","processing","booking_confirmed","already_booked"]),
+    countedStatuses: new Set(["scheduled","pending_schedule","scheduling","processing","booking_confirmed","already_booked","outcome_unconfirmed"]),
     uncertainStatuses: new Set(["outcome_unconfirmed"]),
     members: [
       {id:"person_1",name:"Joan",classes:17,openBox:4},
@@ -249,48 +249,67 @@
     const activity=String(record.name||record.class||"").trim().toLocaleLowerCase("es");
     return activity==="open box" ? "open_box" : "class";
   }
-  function renderQuotaWarnings() {
-    updateQuotaMonthSelector();
-    const monthKey=selectedQuotaMonth();
+  function quotaSummaries(monthKey, excludeId=null) {
     const futureMonth=monthKey!==madridMonthKey();
-    $("quota-month").textContent=futureMonth?"Previsión basada en FitBot · no verificada en AimHarder":"Saldo del mes actual";
-    const records=historyRecords().filter(record=>record.date && record.date.slice(0,7)===monthKey);
+    const records=historyRecords().filter(record=>record.id!==excludeId && record.date && record.date.slice(0,7)===monthKey);
     const liveCurrent=!futureMonth && state.liveCredits?.month===monthKey && state.liveCredits?.interpretation==="committed_over_total";
-    const summaries=quotaPolicy.members.map(member=>{
+    return quotaPolicy.members.map(member=>{
       const personRecords=records.filter(record=>record.person_id===member.id);
-      const count=(type)=>personRecords.filter(record=>
-        quotaActivityType(record)===type && quotaPolicy.countedStatuses.has(record.status)
-      ).length;
+      const slot=record=>JSON.stringify([record.date,record.time]);
+      const matching=type=>personRecords.filter(record=>quotaActivityType(record)===type);
+      const confirmed=type=>new Set(matching(type).filter(record=>["booking_confirmed","already_booked"].includes(record.status)).map(slot));
+      const pending=type=>new Set(matching(type).filter(record=>["scheduled","pending_schedule","scheduling","processing","outcome_unconfirmed"].includes(record.status) && !confirmed(type).has(slot(record))).map(slot)).size;
+      const count=type=>confirmed(type).size+pending(type);
       const manual=state.monthlyCredits?.month===monthKey?state.monthlyCredits.counts?.[member.id]:null;
       const live=liveCurrent?state.liveCredits.members?.[member.id]:null;
       const quota=(category,limit)=>{
+        const type=category==="classes"?"class":"open_box";
+        const programmed=pending(type);
         if(futureMonth) {
-          const upcoming=count(category==="classes"?"class":"open_box");
-          return {used:0,limit,source:"future_fitbot",committed:upcoming,upcoming,free:Math.max(0,limit-upcoming)};
+          const upcoming=confirmed(type).size;
+          const committed=upcoming+programmed;
+          return {used:0,limit,source:"future_fitbot",committed,upcoming,programmed,free:limit-committed};
         }
         const b=live?.error===null?live.balances?.[category]:null;
         const valid=b?.verified===true && Number.isInteger(b.consumed) && b.consumed>=0
           && Number.isInteger(b.total) && b.total>0 && Number.isInteger(b.committed)
           && Number.isInteger(b.upcoming_reserved) && Number.isInteger(b.remaining)
           && b.consumed+b.upcoming_reserved===b.committed && b.committed+b.remaining===b.total;
-        if(valid) return {used:b.consumed,limit:b.total,source:"live",committed:b.committed,upcoming:b.upcoming_reserved,free:b.remaining};
+        if(valid) return {used:b.consumed,limit:b.total,source:"live",committed:b.committed+programmed,upcoming:b.upcoming_reserved,programmed,free:b.remaining-programmed};
         const used=manual?.[category];
-        return {used,limit,source:Number.isInteger(used)?"manual":"unknown"};
+        return {used,limit,programmed,source:Number.isInteger(used)?"manual":"unknown"};
       };
       return {...member,classReservations:count("class"),openBoxReservations:count("open_box"),
         classesQuota:quota("classes",member.classes),openBoxQuota:quota("open_box",member.openBox)};
     });
+  }
+  function quotaAvailability(free) {
+    return free<0?(-free)+" de más":free+" libres";
+  }
+  function programmingQuotaNotice(members,base,editingId) {
+    const category=quotaActivityType(base)==="open_box"?"openBoxQuota":"classesQuota";
+    return quotaSummaries(base.date.slice(0,7),editingId).filter(member=>members.includes(member.id) && Number.isInteger(member[category].free) && member[category].free<=0).map(member=>
+      member.name+": esta programación supera el cupo previsto de "+(category==="openBoxQuota"?"Open Box":"clases")+" en "+(1-member[category].free)+". Puedes continuar."
+    ).join(" | ");
+  }
+  function renderQuotaWarnings() {
+    updateQuotaMonthSelector();
+    const monthKey=selectedQuotaMonth();
+    const futureMonth=monthKey!==madridMonthKey();
+    $("quota-month").textContent=futureMonth?"Previsión basada en FitBot · no verificada en AimHarder":"Saldo del mes actual";
+    const summaries=quotaSummaries(monthKey);
     const renderQuota=(label,quota,registered)=>{
       const {used,limit,source}=quota;
       if(source==="future_fitbot") return '<div class="quota-line"><span>'+label+'</span><strong>'+quota.committed+'/'+limit+' registradas en FitBot</strong></div>'+
-        '<small class="muted">Mes siguiente · saldo AimHarder sin verificar · '+quota.free+' plazas teóricas, sin contar reservas externas</small>';
+        '<small class="muted">Mes siguiente · saldo AimHarder sin verificar · '+quotaAvailability(quota.free)+' · '+quota.programmed+' programadas, sin contar reservas externas</small>';
       if(!Number.isInteger(used)) return '<div class="quota-line"><span>'+label+'</span><strong>Consumo sin verificar</strong></div>'+
         '<small class="muted">Sin lectura válida de AimHarder ni respaldo manual · '+registered+' reservas registradas en FitBot</small>';
-      const exceeded=used>limit, reached=used===limit;
-      const status=exceeded?"Has superado la cuota: "+used+"/"+limit
+      const total=source==="live"?quota.committed:used;
+      const exceeded=total>limit, reached=total===limit;
+      const status=exceeded?"Has superado la cuota: "+total+"/"+limit
         :reached?"Cuota alcanzada: "+used+"/"+limit:used+" de "+limit+" realizadas";
       const detail=source==="live"?
-        "AimHarder en directo · "+quota.committed+" comprometidos ("+used+" realizadas + "+quota.upcoming+" futuras) · "+quota.free+" libres"
+        "AimHarder en directo · "+quota.committed+" comprometidos ("+used+" realizadas + "+quota.upcoming+" reservadas + "+quota.programmed+" programadas) · "+quotaAvailability(quota.free)
         :"Respaldo manual · "+registered+" reservas registradas en FitBot";
       return '<div class="quota-line'+(reached||exceeded?' quota-warning':'')+(exceeded?' quota-exceeded':'')+'"><span>'+label+'</span><strong>'+status+'</strong></div>'+
         '<small class="muted">'+detail+'</small>';
@@ -299,15 +318,15 @@
       if(quota.source==="future_fitbot") return '<div class="quota-mini"><span class="quota-mini-label">'+label+'</span>'+
         '<strong>'+quota.committed+'/'+quota.limit+' en FitBot</strong>'+
         '<span class="quota-mini-fraction">Nuevo mes · cupo independiente</span>'+
-        '<small>Saldo de AimHarder por verificar · '+quota.free+' plazas teóricas</small></div>';
+        '<small>Saldo de AimHarder por verificar · '+quotaAvailability(quota.free)+' · '+quota.programmed+' programadas</small></div>';
       if(quota.source==="live") return '<div class="quota-mini"><span class="quota-mini-label">'+label+'</span>'+
-        '<strong class="quota-mini-free">'+quota.free+' libres</strong>'+ 
+        '<strong class="quota-mini-free">'+quotaAvailability(quota.free)+'</strong>'+ 
         '<span class="quota-mini-fraction">'+quota.committed+'/'+quota.limit+' comprometidos</span>'+
-        '<small>'+quota.used+' realizadas · '+quota.upcoming+' reservadas</small></div>';
+        '<small>'+quota.used+' realizadas · '+quota.upcoming+' reservadas · '+quota.programmed+' programadas</small></div>';
       if(quota.source==="manual") return '<div class="quota-mini"><span class="quota-mini-label">'+label+'</span>'+
-        '<strong>'+quota.used+' realizadas</strong><small>Respaldo manual · libres sin verificar</small></div>';
+        '<strong>'+quota.used+' realizadas</strong><small>Respaldo manual · '+quota.programmed+' programadas · libres sin verificar</small></div>';
       return '<div class="quota-mini"><span class="quota-mini-label">'+label+'</span>'+
-        '<strong>Sin verificar</strong><small>Consulta de AimHarder no disponible</small></div>';
+        '<strong>Sin verificar</strong><small>Consulta de AimHarder no disponible · '+quota.programmed+' programadas</small></div>';
     };
     $("quota-summary").innerHTML=state.detailed
       ? summaries.map(member=>
@@ -852,6 +871,8 @@
     if(state.environment==="preview"||state.bookingMode==="unknown") {
       error.textContent="Esta vista no permite programar reservas.";button.disabled=false;return;
     }
+    const quotaNotice=programmingQuotaNotice(members,base,editingId);
+    if(quotaNotice) toast(quotaNotice);
     const fingerprint=JSON.stringify({members,base,editingId});
     if(!state.submissionKeys||state.submissionFingerprint!==fingerprint){
       state.submissionFingerprint=fingerprint;
@@ -879,7 +900,7 @@
       success.textContent=successes.map(({person_id,data})=>
         personName(person_id)+": "+(editingId?"cambios guardados":"programación creada")+" · "+
         statusName(data.status)+" · apertura "+dateTime(data.booking?.opens_at)
-      ).join(" | ");
+      ).join(" | ")+(quotaNotice?" | Aviso: "+quotaNotice:"");
       state.editingBookingId=null;state.editingIdempotencyKey=null;state.editingFingerprint=null;
       button.textContent="Programar reserva →";$("stop-editing").hidden=true;
       toast(successes.length+" programación"+(successes.length===1?" creada":"es creadas"));
