@@ -475,7 +475,7 @@ def _nova_diagnostic(config):
     email = os.environ.get(credentials["email_env"])
     password = os.environ.get(credentials["password_env"])
     if not email or not password:
-        return {"version": 8, "status": "credentials_unavailable"}
+        return {"version": 9, "status": "credentials_unavailable"}
     base = "https://aimharder.com/aplic/apiExternal"
 
     def numeric(value):
@@ -491,7 +491,7 @@ def _nova_diagnostic(config):
         slug = value.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com").removesuffix(".aimharder.es")
         return slug if slug and len(slug) <= 80 and all(c.isascii() and (c.isalnum() or c in "-_") for c in slug) else None
 
-    result = {"version": 8, "status": "not_found", "mobile_centres": [], "upcoming_checks": []}
+    result = {"version": 9, "status": "not_found", "mobile_centres": [], "upcoming_checks": []}
     with requests.Session() as session:
         # The mobile login contract puts credentials in HTTPS query parameters.
         # Do not use a proxy, redirects, raw response logging or exception logging.
@@ -569,22 +569,32 @@ def _nova_diagnostic(config):
                 result["saturday_schedule"] = info
                 if schedule.status_code == 200:
                     data = schedule.json()
-                    rows = data.get("bookings", []) if isinstance(data, dict) else []
+                    rows = data.get("bookings") if isinstance(data, dict) else None
                     if isinstance(rows, list):
-                        for row in rows:
+                        info["class_count"] = len(rows)
+                        info["classes"] = []
+                        for row in rows[:100]:
                             if not isinstance(row, dict):
                                 continue
-                            if str(row.get("timeid", "")).split("_", 1)[0] != "1200":
-                                continue
-                            if str(row.get("className", "")).strip().casefold() != "strength conditioning":
-                                continue
-                            info["matches"].append({
+                            label = row.get("time")
+                            if isinstance(label, str):
+                                start = label.split(" - ", 1)[0].strip()
+                            else:
+                                raw_time = str(row.get("timeid", "")).split("_", 1)[0]
+                                start = raw_time[:2] + ":" + raw_time[2:] if len(raw_time) == 4 and raw_time.isdigit() else None
+                            name = row.get("className")
+                            item = {
                                 "class_id": numeric(row.get("id")),
-                                "time": "12:00",
-                                "name": "Strength Conditioning",
+                                "time": start if isinstance(start, str) and len(start) == 5 and start[2] == ":" and (start[:2] + start[3:]).isdigit() else None,
+                                "name": name[:150] if isinstance(name, str) else None,
                                 "book_state": row.get("bookState") if type(row.get("bookState")) is int else None,
-                            })
+                            }
+                            info["classes"].append(item)
+                            if item["time"] == "12:00" and isinstance(name, str) and " ".join(name.split()).casefold() == "strength conditioning":
+                                info["matches"].append(item)
                         info["status"] = "unique_match" if len(info["matches"]) == 1 and info["matches"][0]["class_id"] else "not_verified"
+                    else:
+                        info["status"] = "invalid_calendar_response"
             result["status"] = "candidate_found" if nova_ids else "not_found"
         except (requests.RequestException, ValueError, TypeError):
             result["status"] = "request_unavailable"
