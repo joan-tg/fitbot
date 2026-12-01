@@ -159,6 +159,15 @@
     renderMode();
     sessionStorage.setItem("fitbot_admin_token",token);
     showDashboard(true);
+    if(new URLSearchParams(location.search).get("nova_one_off")==="1" && state.environment==="production" && state.bookingMode==="live"){
+      if(confirm("Programar SOLO para Joan: Studio Nova, sábado 5/12 a las 12:00. ¿Confirmar?")){
+        try {
+          const result=await request("/api/bookings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({nova_one_off:true})});
+          alert("Nova: "+result.status+" | QStash: "+(result.booking?.message_id||"sin confirmar")+" | ID: "+(result.booking?.id||""));
+        } catch(error){alert("Nova: "+error.message);}
+      }
+      history.replaceState(null,"",location.pathname);
+    }
     let syncResult;
     try { syncResult=await request(API.sync); }
     catch(error) { syncResult={error:error.message}; }
