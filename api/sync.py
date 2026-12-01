@@ -603,6 +603,26 @@ def _nova_diagnostic(config):
             login_payload = response.json()
             ids, centre_ids, login_fields = inspect_payload(login_payload)
             describe_centres(login_payload)
+            data = login_payload.get("data") or {}
+            user_data = data.get("userData") or {}
+            roles = user_data.get("roles") or []
+            verified_roles = []
+            for role in roles:
+                if not isinstance(role, dict):
+                    continue
+                raw_id = role.get("boid")
+                raw_url = role.get("centre_url")
+                if not isinstance(raw_url, str):
+                    continue
+                slug = raw_url.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com")
+                if slug not in {"studionovacrossfit", "studiocrossfit"}:
+                    continue
+                if isinstance(raw_id, (int, str)) and str(raw_id).isascii() and str(raw_id).isdigit() and len(str(raw_id)) <= 9:
+                    box_id = int(raw_id)
+                    verified_roles.append({"box_name": slug, "box_id": box_id})
+                    if slug == "studionovacrossfit":
+                        ids.add(box_id)
+            
         except (requests.RequestException, ValueError):
             return {"status": "login_response_unavailable", "centres": []}
         lookup_status = None
@@ -614,7 +634,7 @@ def _nova_diagnostic(config):
         try:
             lookup = session.get(
                 "https://studionovacrossfit.aimharder.com/api/bookings",
-                params={"day": "20261205"},
+                params={"day": "20261205", **({"box": next(iter(ids))} if len(ids) == 1 else {})},
                 timeout=10,
                 allow_redirects=False,
             )
@@ -641,7 +661,8 @@ def _nova_diagnostic(config):
             pass
     return {
         "status": "candidate_found" if ids else "not_found",
-        "version": 3,
+        "version": 4,
+        "verified_roles": verified_roles,
         "centre_shapes": centre_shapes[:20],
         "nova_response_kind": lookup_kind,
         "nova_response_size": lookup_size,
