@@ -544,6 +544,49 @@ def _nova_diagnostic(config):
         walk(payload)
         return found, centre_ids, fields
 
+    centre_shapes = []
+
+    def describe_centres(node, depth=0):
+        if depth > 12:
+            return
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if str(key).lower() in {"centre", "gym"}:
+                    entry = {"field": str(key).lower(), "type": type(value).__name__}
+                    if isinstance(value, dict):
+                        entry["known_fields"] = sorted(
+                            str(k) for k in value
+                            if str(k).lower() in {
+                                "id", "name", "box", "boxid", "centre", "gym",
+                                "idcentre", "idgym", "idbox", "slug", "url",
+                            }
+                        )
+                        for k, v in value.items():
+                            if str(k).lower() in {"id", "boxid", "idcentre", "idgym", "idbox"}:
+                                if isinstance(v, (int, str)) and str(v).isascii() and str(v).isdigit() and len(str(v)) <= 9:
+                                    entry["numeric_id"] = int(v)
+                            if str(k).lower() == "name" and isinstance(v, str):
+                                normalized = "".join(c for c in v.lower() if c.isalnum())
+                                if "studionova" in normalized:
+                                    entry["known_name"] = "Studio Nova"
+                                elif "studiocrossfit" in normalized:
+                                    entry["known_name"] = "Studio CrossFit"
+                    elif isinstance(value, str):
+                        normalized = "".join(c for c in value.lower() if c.isalnum())
+                        if "studionova" in normalized:
+                            entry["known_name"] = "Studio Nova"
+                        elif "studiocrossfit" in normalized:
+                            entry["known_name"] = "Studio CrossFit"
+                        entry["length"] = len(value)
+                    elif isinstance(value, list):
+                        entry["count"] = len(value)
+                    centre_shapes.append(entry)
+                if isinstance(value, (dict, list)):
+                    describe_centres(value, depth + 1)
+        elif isinstance(node, list):
+            for value in node[:1000]:
+                describe_centres(value, depth + 1)
+
     with requests.Session() as session:
         proxy = os.environ.get("PROXY")
         if proxy:
@@ -557,10 +600,14 @@ def _nova_diagnostic(config):
             )
             if response.status_code != 200:
                 return {"status": "login_failed", "http_status": response.status_code}
-            ids, centre_ids, login_fields = inspect_payload(response.json())
+            login_payload = response.json()
+            ids, centre_ids, login_fields = inspect_payload(login_payload)
+            describe_centres(login_payload)
         except (requests.RequestException, ValueError):
             return {"status": "login_response_unavailable", "centres": []}
         lookup_status = None
+        lookup_kind = "unavailable"
+        lookup_size = 0
         lookup_fields = set()
         class_matches = 0
         # Test the known Nova host without guessing IDs or issuing a booking POST.
@@ -572,6 +619,8 @@ def _nova_diagnostic(config):
                 allow_redirects=False,
             )
             lookup_status = lookup.status_code
+            lookup_size = len(lookup.content)
+            lookup_kind = "json" if "json" in lookup.headers.get("Content-Type", "").lower() else "other"
             if lookup.status_code == 200:
                 try:
                     payload = lookup.json()
@@ -592,7 +641,10 @@ def _nova_diagnostic(config):
             pass
     return {
         "status": "candidate_found" if ids else "not_found",
-        "version": 2,
+        "version": 3,
+        "centre_shapes": centre_shapes[:20],
+        "nova_response_kind": lookup_kind,
+        "nova_response_size": lookup_size,
         "login_fields": sorted(login_fields),
         "nova_http_status": lookup_status,
         "nova_fields": sorted(lookup_fields),
