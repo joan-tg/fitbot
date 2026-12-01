@@ -615,7 +615,7 @@ def _nova_diagnostic(config):
                 if not isinstance(raw_url, str):
                     continue
                 slug = raw_url.lower().strip().removeprefix("https://").removeprefix("http://").split("/")[0].removesuffix(".aimharder.com")
-                if slug not in {"studionovacrossfit", "studiocrossfit"}:
+                if not slug or len(slug) > 80 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in slug):
                     continue
                 if isinstance(raw_id, (int, str)) and str(raw_id).isascii() and str(raw_id).isdigit() and len(str(raw_id)) <= 9:
                     box_id = int(raw_id)
@@ -661,7 +661,8 @@ def _nova_diagnostic(config):
             pass
     return {
         "status": "candidate_found" if ids else "not_found",
-        "version": 4,
+        "version": 5,
+        "role_count": len(roles),
         "verified_roles": verified_roles,
         "centre_shapes": centre_shapes[:20],
         "nova_response_kind": lookup_kind,
