@@ -2,7 +2,26 @@
   "use strict";
   const API = { bookings: "/api/bookings?limit=100", results: "/api/results?limit=100", sync: "/api/sync", credits: "/api/monthly_credits", liveCredits: "/api/monthly_credits?source=live" };
   const $ = (id) => document.getElementById(id);
-  const state = { token: sessionStorage.getItem("fitbot_admin_token") || "", bookings: [], results: [], incidentEvents: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, liveCreditsFetchedAt: 0, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
+  const TOKEN_KEY="fitbot_admin_token";
+  function readDeviceToken() {
+    try { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || ""; }
+    catch (_) { return ""; }
+  }
+  function forgetDeviceToken() {
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+    try { localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+  }
+  function rememberDeviceToken(token, remember) {
+    try { sessionStorage.setItem(TOKEN_KEY,token); } catch (_) {}
+    try {
+      if(remember) localStorage.setItem(TOKEN_KEY,token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch (_) {}
+  }
+  function isDeviceRemembered() {
+    try { return Boolean(localStorage.getItem(TOKEN_KEY)); } catch (_) { return false; }
+  }
+  const state = { token: readDeviceToken(), bookings: [], results: [], incidentEvents: [], monitor: null, editingBookingId: null, editingIdempotencyKey: null, editingFingerprint: null, historyPerson: "all", historyStatus: "all", historyFrom: "", historyTo: "", calendarYear: new Date().getFullYear(), calendarMonth: new Date().getMonth(), selectedCalendarDate: null, monthlyCredits: null, monthlyCreditsReadOnly: false, liveCredits: null, liveCreditsFetchedAt: 0, quotaMonth: null, bookingMode: "unknown", environment: "", detailed: false, submissionKeys: null, submissionFingerprint: null };
   const LIVE_CREDITS_CACHE_MS = 15 * 60 * 1000;
   const LIVE_CREDITS_FAILURE_PAUSE_MS = 2 * 60 * 1000;
   const personName = (id) => id === "person_1" ? "Joan" : id === "person_2" ? "Paula" : id || "—";
@@ -77,7 +96,7 @@
     });
     const data = await response.json().catch(()=>({error:"Respuesta no válida del servidor"}));
     if (response.status === 401) {
-      state.token=""; sessionStorage.removeItem("fitbot_admin_token"); showDashboard(false);
+      state.token=""; forgetDeviceToken(); showDashboard(false);
       throw new Error("Token no válido o sesión caducada. Vuelve a conectarte.");
     }
     if (!response.ok) throw new Error(data.error || "Error HTTP "+response.status);
@@ -150,14 +169,14 @@
       toast("Sincronización completada: "+result.checked+" reserva"+(result.checked===1?"":"s")+" verificadas.");
     }
   }
-  async function connect(token) {
+  async function connect(token, remember=isDeviceRemembered()) {
     if(state.token!==token){state.liveCredits=null;state.liveCreditsFetchedAt=0;}
     state.token=token;
     const sessionInfo=await request("/api/bookings?limit=1");
     state.environment=sessionInfo.environment||"";
     state.bookingMode=sessionInfo.booking_mode||"unknown";
     renderMode();
-    sessionStorage.setItem("fitbot_admin_token",token);
+    rememberDeviceToken(token,remember);
     showDashboard(true);
     if(new URLSearchParams(location.search).get("nova_one_off")==="1" && state.environment==="production" && state.bookingMode==="live"){
       if(confirm("Programar SOLO para Joan: Studio Nova, sábado 5/12 a las 12:00. ¿Confirmar?")){
@@ -478,6 +497,7 @@
       if(!byDate.has(item.date)) byDate.set(item.date,[]);
       byDate.get(item.date).push(item);
     });
+    byDate.forEach(events=>events.sort((a,b)=>String(a.time||"").localeCompare(String(b.time||""))));
     const today=new Date();
     const todayKey=calendarDateKey(today.getFullYear(),today.getMonth(),today.getDate());
     if(!state.selectedCalendarDate || state.selectedCalendarDate.slice(0,7)!==monthKey) {
@@ -643,8 +663,8 @@
   });
   $("auth-form").addEventListener("submit",async(event)=>{
     event.preventDefault(); const button=event.submitter; button.disabled=true; $("auth-error").textContent="";
-    try { await connect($("admin-token").value.trim()); toast("Conectado a FitBot"); }
-    catch(error){$("auth-error").textContent=error.message; state.token="";sessionStorage.removeItem("fitbot_admin_token");}
+    try { await connect($("admin-token").value.trim(),$("remember-device").checked); toast("Conectado a FitBot"); }
+    catch(error){$("auth-error").textContent=error.message; state.token="";forgetDeviceToken();}
     finally{button.disabled=false;}
   });
   $("export-data").addEventListener("click",async()=>{
@@ -737,7 +757,7 @@
     finally {button.disabled=false;}
   });
   $("logout-button").addEventListener("click",()=>{
-    state.token="";sessionStorage.removeItem("fitbot_admin_token");$("admin-token").value="";state.bookingMode="unknown";state.liveCredits=null;state.liveCreditsFetchedAt=0;showDashboard(false);
+    state.token="";forgetDeviceToken();$("remember-device").checked=false;$("admin-token").value="";state.bookingMode="unknown";state.liveCredits=null;state.liveCreditsFetchedAt=0;showDashboard(false);
   });
   async function refresh() {
     $("refresh-button").disabled=true;
@@ -938,6 +958,7 @@
   let savedDetailed=false;
   try { savedDetailed=localStorage.getItem("fitbot_detailed_view")==="1"; } catch (_) {}
   setView(savedDetailed);
+  $("remember-device").checked=isDeviceRemembered();
   if (state.token) {
     connect(state.token).catch((error)=>{showDashboard(false);$("auth-error").textContent=error.message;});
   } else showDashboard(false);

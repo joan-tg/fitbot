@@ -44,9 +44,10 @@
       <form id="auth-form" class="auth-form">
         <label for="admin-token">Contraseña de acceso</label>
         <input id="admin-token" type="password" autocomplete="current-password" placeholder="Introduce tu contraseña de FitBot" required>
+        <label for="remember-device" style="display:flex;align-items:center;gap:.6rem"><input id="remember-device" type="checkbox" style="width:auto;min-height:0;margin:0"> Recordar acceso en este dispositivo</label>
         <button class="primary-button" type="submit">Conectar al panel <span>→</span></button>
       </form>
-      <p class="fine-print">El token solo se conserva en esta pestaña durante la sesión.</p>
+      <p class="fine-print">Activa esta opción solo en un dispositivo de confianza. Cerrar sesión elimina el acceso guardado.</p>
       <p class="form-error" id="auth-error" role="alert"></p>
     </section>
 
