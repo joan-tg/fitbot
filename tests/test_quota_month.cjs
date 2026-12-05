@@ -36,3 +36,27 @@ assert.ok(js.includes('clampCalendarMonth();'), "Re-render must reset an expired
 assert.ok(js.includes('if(!calendarAllowedMonth(calendarMonthKey(date.getFullYear(),date.getMonth()),madridMonthKey())) return;'), "Out-of-range navigation should be rejected");
 console.log("Monthly calendar: current/next-month only, cross-year rollover and disabled arrows OK");
 console.log("Monthly quota selector: month rollover, isolation, labels and form guard OK");
+
+const sortDays = js.match(/byDate\.forEach\(events=>events\.sort\([^\n]+\);/);
+assert.ok(sortDays, "Sort day events before calendar preview");
+assert.ok(js.indexOf(sortDays[0]) < js.indexOf("const preview=events.slice(0,2)"), "Sort before taking first two");
+const byDate = new Map([["2026-12-14",[{time:"10:00"},{time:"09:00"},{time:"12:00"}]]]);
+vm.runInNewContext(sortDays[0], {byDate});
+assert.deepEqual(byDate.get("2026-12-14").map(e=>e.time), ["09:00","10:00","12:00"]);
+assert.ok(html.includes('id="remember-device"'));
+const storageCode = js.slice(js.indexOf("  const TOKEN_KEY"),js.indexOf("  const state ="));
+function storage() {
+  const values = new Map();
+  return {getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k),clear:()=>values.clear()};
+}
+const sessionStorage = storage(), localStorage = storage();
+const access = vm.runInNewContext(storageCode+";({readDeviceToken,rememberDeviceToken,forgetDeviceToken})", {sessionStorage,localStorage});
+access.rememberDeviceToken("test-token",true);
+sessionStorage.clear();
+assert.equal(access.readDeviceToken(),"test-token");
+access.forgetDeviceToken();
+assert.equal(access.readDeviceToken(),"");
+access.rememberDeviceToken("test-token",false);
+sessionStorage.clear();
+assert.equal(access.readDeviceToken(),"");
+console.log("Calendar ordering and trusted-device storage OK");
