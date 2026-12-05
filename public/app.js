@@ -497,6 +497,7 @@
       if(!byDate.has(item.date)) byDate.set(item.date,[]);
       byDate.get(item.date).push(item);
     });
+    byDate.forEach(events=>events.sort((a,b)=>String(a.time||"").localeCompare(String(b.time||""))));
     const today=new Date();
     const todayKey=calendarDateKey(today.getFullYear(),today.getMonth(),today.getDate());
     if(!state.selectedCalendarDate || state.selectedCalendarDate.slice(0,7)!==monthKey) {
